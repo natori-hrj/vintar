@@ -35,6 +35,12 @@ func checkProductDiscovery(t *testing.T, root, binary string) {
 	equivalentJSON(t, []byte(invocation.stdout), expected.Stdout)
 	equivalentJSON(t, readFixture(t, cwd, "report.json"), expected.Report)
 
+	write("report.json", "existing inventory")
+	rejected := runProduct(t, binary, cwd, "discover", "--spec", "openapi.json", "--output", "report.json")
+	if rejected.code != 2 || rejected.stdout != "" || string(readFixture(t, cwd, "report.json")) != "existing inventory" {
+		t.Fatalf("existing inventory was not preserved: %+v", rejected)
+	}
+
 	yaml := runProduct(t, binary, cwd, "discover", "--spec", "openapi.yaml", "--output", "yaml.json")
 	if yaml.code != 0 || yaml.stderr != "" {
 		t.Fatalf("YAML inventory: %+v", yaml)
@@ -48,16 +54,18 @@ func checkProductDiscovery(t *testing.T, root, binary string) {
 		t.Fatal(err)
 	}
 	draftArgs := []string{"discover", "--spec", "openapi.json", "--selection", "review.toml", "--drafts-dir", "drafts"}
-	for i := 0; i < 2; i++ {
-		got := runProduct(t, binary, cwd, draftArgs...)
-		if got.code != 0 || got.stderr != "" {
-			t.Fatalf("drafts: %+v", got)
-		}
-		equivalentJSON(t, []byte(got.stdout), drafts.Stdout)
-		for name, want := range drafts.Files {
-			if got := string(readFixture(t, cwd, filepath.Join("drafts", name))); got != want {
-				t.Fatalf("draft differs from released bytes: %q", name)
-			}
+	got := runProduct(t, binary, cwd, draftArgs...)
+	if got.code != 0 || got.stderr != "" {
+		t.Fatalf("drafts: %+v", got)
+	}
+	equivalentJSON(t, []byte(got.stdout), drafts.Stdout)
+	repeated := runProduct(t, binary, cwd, draftArgs...)
+	if repeated.code != 2 || repeated.stdout != "" {
+		t.Fatalf("existing identical drafts were not refused: %+v", repeated)
+	}
+	for name, want := range drafts.Files {
+		if got := string(readFixture(t, cwd, filepath.Join("drafts", name))); got != want {
+			t.Fatalf("draft content mismatch: %q", name)
 		}
 	}
 	for name := range drafts.Files {
@@ -73,6 +81,9 @@ func checkProductDiscovery(t *testing.T, root, binary string) {
 	alias := runProduct(t, binary, cwd, "discover", "--spec", "openapi.json", "--output", "alias.json")
 	if alias.code != 2 || alias.stdout != "" {
 		t.Fatalf("input alias was not refused: %+v", alias)
+	}
+	if err := os.Remove(filepath.Join(cwd, "alias.json")); err != nil {
+		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
 		if err := os.Symlink("openapi.json", filepath.Join(cwd, "linked.json")); err != nil {

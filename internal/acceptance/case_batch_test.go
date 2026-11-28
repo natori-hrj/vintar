@@ -4,7 +4,7 @@ package acceptance
 
 import (
 	"bytes"
-	"path/filepath"
+	"os"
 	"strings"
 	"testing"
 
@@ -15,7 +15,12 @@ import (
 
 func TestOfflineCaseBatchWithSavedObservations(t *testing.T) {
 	root := repoRoot(t)
-	cases, err := casefile.LoadBatch(filepath.Join(root, "tests/golden/cases"), 19)
+	source, err := os.OpenRoot(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	cases, err := casefile.LoadBatch(t.Context(), source, "tests/golden/cases", 19)
 	if err != nil || len(cases) != 3 {
 		t.Fatalf("load case batch: got %d cases; %v", len(cases), err)
 	}

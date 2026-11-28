@@ -96,9 +96,9 @@ func checkProductImports(t *testing.T, path string, imports []string) {
 	// Edges allowed by the foundation layering, not edges that are required.
 	allowed := map[string][]string{
 		"cmd/vintar":          {"internal/cli"},
-		"internal/cli":        {"internal/casefile", "internal/discovery", "internal/execution", "internal/report", "internal/strictjson", completionHostPackage},
+		"internal/cli":        {"internal/casefile", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson", completionHostPackage},
 		completionHostPackage: nil,
-		"internal/casefile":   {"internal/strictjson"},
+		"internal/casefile":   {"internal/localfs", "internal/strictjson"},
 		"internal/decision":   nil,
 		"internal/discovery":  {"internal/strictjson"},
 		"internal/execution":  {httpTransportPackage, policyReaderPackage, "internal/strictjson"},
@@ -106,6 +106,7 @@ func checkProductImports(t *testing.T, path string, imports []string) {
 		policyReaderPackage:   nil,
 		"internal/report":     {"internal/decision", "internal/strictjson"},
 		"internal/strictjson": nil,
+		"internal/localfs":    nil,
 		"internal/acceptance": nil, // Test-only; no product package may import it.
 	}
 	edges, ok := allowed[path]
@@ -116,7 +117,7 @@ func checkProductImports(t *testing.T, path string, imports []string) {
 		switch {
 		case dep == "os" && (path == "internal/decision" || path == "internal/report" || path == "internal/discovery"):
 			t.Errorf("pure offline package imports files or environment: %s imports %s", path, dep)
-		case dep == "syscall" && (path == policyReaderPackage || path == "internal/cli" || path == "internal/casefile"):
+		case dep == "syscall" && (path == policyReaderPackage || path == "internal/localfs"):
 			// Local file readers use platform open flags and handle metadata.
 		case dep == "os/exec" && path == completionHostPackage:
 			// Fixed, bounded shell-completion probes, unavailable to other product layers.

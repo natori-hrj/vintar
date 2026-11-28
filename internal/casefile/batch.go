@@ -1,12 +1,15 @@
 package casefile
 
 import (
+	"context"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/natori-hrj/vintar/internal/localfs"
 )
 
 const maxBatchCases = 128
@@ -21,68 +24,45 @@ type caseInput struct {
 // LoadBatch reads inert TOML cases in filename order and checks the selection
 // against the supplied request ceiling. It returns no cases on failure.
 // Neither the selection nor the ceiling conveys execution authority.
-func LoadBatch(source string, maxRequests int64) ([]Case, error) {
+func LoadBatch(ctx context.Context, root *os.Root, source string, maxRequests int64) ([]Case, error) {
 	if source == "" || maxRequests <= 0 {
 		return nil, errors.New("invalid case source or request ceiling")
 	}
-	volume := filepath.VolumeName(source)
-	for {
-		for len(source) > len(volume)+1 && os.IsPathSeparator(source[len(source)-1]) {
-			source = source[:len(source)-1]
-		}
-		// A final "/." refers to the same selection and must not bypass
-		// the final-component link check.
-		n := len(source)
-		if n <= len(volume)+1 || source[n-1] != '.' || !os.IsPathSeparator(source[n-2]) {
-			break
-		}
-		source = source[:n-1]
-	}
-	parent, name := filepath.Split(source)
-	if parent == "" {
-		parent = "."
-	}
-	if name == "" {
-		name = "."
-	} else if name == ".." {
-		parent, name = source, "."
-	}
-	root, err := os.OpenRoot(parent)
-	if err != nil {
-		return nil, errCaseSource
-	}
-	defer root.Close()
-	info, err := root.Lstat(name)
-	if err != nil || !supportedCaseEntry(info) {
-		return nil, errCaseSource
-	}
-
-	if info.IsDir() {
-		dir, err := root.OpenRoot(name)
+	if dir, err := localfs.OpenDir(ctx, root, source); err == nil {
+		defer dir.Close()
+		before, err := dir.Stat(".")
 		if err != nil {
 			return nil, errCaseSource
 		}
-		defer dir.Close()
-		if !sameCaseEntry(dir.Stat, ".", info) || !sameCaseEntry(root.Lstat, name, info) {
-			return nil, errCaseSource
-		}
-		inputs, err := caseInputs(dir)
+		inputs, err := caseInputs(ctx, dir)
 		if err != nil {
 			return nil, err
 		}
-		cases, err := loadCases(dir, inputs, maxRequests)
-		if !sameCaseEntry(dir.Stat, ".", info) || !sameCaseEntry(root.Lstat, name, info) {
+		cases, err := loadCases(ctx, dir, inputs, maxRequests)
+		if err != nil {
+			return nil, err
+		}
+		current, err := localfs.OpenDir(ctx, root, source)
+		if err != nil {
+			return nil, sourceError(ctx)
+		}
+		defer current.Close()
+		after, afterErr := current.Stat(".")
+		if afterErr != nil || !localfs.SameSnapshot(before, after) {
 			return nil, errCaseSource
 		}
-		return cases, err
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return cases, nil
 	}
-	if name == ".toml" || !strings.HasSuffix(name, ".toml") {
-		return nil, errors.New("expected a TOML case file")
+	if filepath.Base(source) == ".toml" || !strings.HasSuffix(source, ".toml") {
+		return nil, sourceError(ctx)
 	}
-	return loadCases(root, []caseInput{{name, info}}, maxRequests)
+	return loadCases(ctx, root, []caseInput{{name: source}}, maxRequests)
 }
 
-func caseInputs(dir *os.Root) ([]caseInput, error) {
+func caseInputs(ctx context.Context, dir *os.Root) ([]caseInput, error) {
 	f, err := dir.Open(".")
 	if err != nil {
 		return nil, errCaseSource
@@ -90,6 +70,9 @@ func caseInputs(dir *os.Root) ([]caseInput, error) {
 	defer f.Close()
 	var names []string
 	for {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		entries, err := f.ReadDir(128)
 		if err != nil && err != io.EOF {
 			return nil, errCaseSource
@@ -113,7 +96,7 @@ func caseInputs(dir *os.Root) ([]caseInput, error) {
 	inputs := make([]caseInput, 0, len(names))
 	for _, name := range names {
 		info, err := dir.Lstat(name)
-		if err != nil || !supportedCaseEntry(info) || !info.Mode().IsRegular() {
+		if err != nil || !info.Mode().IsRegular() {
 			return nil, errCaseSource
 		}
 		inputs = append(inputs, caseInput{name, info})
@@ -121,11 +104,11 @@ func caseInputs(dir *os.Root) ([]caseInput, error) {
 	return inputs, nil
 }
 
-func loadCases(root *os.Root, inputs []caseInput, maxRequests int64) ([]Case, error) {
+func loadCases(ctx context.Context, root *os.Root, inputs []caseInput, maxRequests int64) ([]Case, error) {
 	cases := make([]Case, 0, len(inputs))
 	ids := make(map[string]struct{}, len(inputs))
 	for _, input := range inputs {
-		data, err := readCase(root, input)
+		data, err := readCase(ctx, root, input)
 		if err != nil {
 			return nil, err
 		}
@@ -152,41 +135,23 @@ func loadCases(root *os.Root, inputs []caseInput, maxRequests int64) ([]Case, er
 		maxRequests -= c.Limits.MaxRequests
 		cases = append(cases, c)
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return cases, nil
 }
 
-func readCase(root *os.Root, input caseInput) ([]byte, error) {
-	name, before := input.name, input.info
-	if before.Size() > MaxCaseBytes {
-		return nil, errCaseSource
+func readCase(ctx context.Context, root *os.Root, input caseInput) ([]byte, error) {
+	file, err := localfs.ReadFile(ctx, root, input.name, MaxCaseBytes)
+	if err != nil || input.info != nil && !localfs.SameSnapshot(input.info, file.Info) {
+		return nil, sourceError(ctx)
 	}
-	f, err := root.OpenFile(name, caseOpenFlags, 0)
-	if err != nil {
-		return nil, errCaseSource
-	}
-	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !sameInfo(opened, before) {
-		return nil, errCaseSource
-	}
-	data, err := io.ReadAll(io.LimitReader(f, MaxCaseBytes+1))
-	if err != nil || int64(len(data)) != before.Size() {
-		return nil, errCaseSource
-	}
-	after, err := f.Stat()
-	if err != nil || !sameInfo(after, before) || !sameCaseEntry(root.Lstat, name, before) {
-		return nil, errCaseSource
-	}
-	return data, nil
+	return file.Data, nil
 }
 
-func sameCaseEntry(stat func(string) (os.FileInfo, error), name string, expected os.FileInfo) bool {
-	info, err := stat(name)
-	return err == nil && sameInfo(info, expected)
-}
-
-func sameInfo(info, expected os.FileInfo) bool {
-	return supportedCaseEntry(info) && info.Mode() == expected.Mode() &&
-		info.Size() == expected.Size() && info.ModTime().Equal(expected.ModTime()) &&
-		os.SameFile(info, expected) && sameChangeTime(info, expected)
+func sourceError(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return errCaseSource
 }

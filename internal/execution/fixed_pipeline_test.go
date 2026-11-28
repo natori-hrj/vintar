@@ -93,8 +93,16 @@ func (f *fixedPipeline) run(ctx context.Context,
 	}
 	limits := policy.Limits()
 	limits.MaxRequests = min(limits.MaxRequests, f.budget)
-	cases, err := casefile.LoadBatch(f.source, int64(limits.MaxRequests))
+	source, err := os.OpenRoot(f.source)
 	if err != nil {
+		return nil, 2, err
+	}
+	defer source.Close()
+	cases, err := casefile.LoadBatch(ctx, source, ".", int64(limits.MaxRequests))
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, 130, ctx.Err()
+		}
 		return nil, 2, err
 	}
 	if len(cases) != 2 || cases[0].ID != "post-json-error" || cases[0].Check != casefile.CheckError ||

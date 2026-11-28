@@ -125,6 +125,9 @@ func TestProductBinary(t *testing.T) {
 	t.Run("review-draft-offline", func(t *testing.T) { checkReviewDraftCLI(t, root, binary) })
 	t.Run("inventory-post-json-offline", func(t *testing.T) { checkPostInventoryCLI(t, root, binary) })
 	t.Run("review-post-json-offline", func(t *testing.T) { checkPostReviewCLI(t, root, binary) })
+	t.Run("filesystem-workspace-alias", func(t *testing.T) { checkAliasedWorkspace(t, root, binary) })
+	t.Run("filesystem-concurrent-publication", func(t *testing.T) { checkConcurrentPublication(t, root, binary) })
+	t.Run("filesystem-unsafe-paths", func(t *testing.T) { checkUnsafeWorkspacePaths(t, binary) })
 	t.Run("http-single-local-request", func(t *testing.T) {
 		type observation struct{ target, host string }
 		received := make(chan observation, 4)

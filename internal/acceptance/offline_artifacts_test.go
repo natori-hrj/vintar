@@ -89,9 +89,9 @@ func requireOfflineReview(t *testing.T, binary, cwd string, args []string, golde
 	equivalentJSON(t, []byte(got.stdout), golden.Stdout)
 	data := readFixture(t, cwd, "review.json")
 	equivalentJSON(t, data, want)
-	if repeat := runProduct(t, binary, cwd, args...); repeat != got ||
+	if repeat := runProduct(t, binary, cwd, args...); repeat.code != 2 || repeat.stdout != "" ||
 		!bytes.Equal(readFixture(t, cwd, "review.json"), data) {
-		t.Fatal("identical review was not reusable with stable output")
+		t.Fatal("existing identical review was not refused and preserved")
 	}
 	writeOfflineFixture(t, cwd, "review.json", []byte("existing review"))
 	rejected := runProduct(t, binary, cwd, args...)
@@ -110,6 +110,9 @@ func requireOfflineReview(t *testing.T, binary, cwd string, args []string, golde
 	if rejected := runProduct(t, binary, cwd, other...); rejected.code != 2 || rejected.stdout != "" ||
 		!bytes.Equal(readFixture(t, cwd, "answers-alias.json"), answers) {
 		t.Fatalf("review changed its input alias: %+v", rejected)
+	}
+	if err := os.Remove(filepath.Join(cwd, "answers-alias.json")); err != nil {
+		t.Fatal(err)
 	}
 	if runtime.GOOS != "windows" {
 		if err := os.Mkdir(filepath.Join(cwd, "real"), 0700); err != nil {
@@ -130,9 +133,11 @@ func requireOfflineReview(t *testing.T, binary, cwd string, args []string, golde
 			}
 		}
 		other[len(other)-1] = "real/../parent-review.json"
-		if allowed := runProduct(t, binary, cwd, other...); allowed != got ||
-			!bytes.Equal(readFixture(t, cwd, "parent-review.json"), data) {
-			t.Fatalf("review of a real parent traversal failed: %+v", allowed)
+		if rejected := runProduct(t, binary, cwd, other...); rejected.code != 2 || rejected.stdout != "" {
+			t.Fatalf("review accepted a parent component: %+v", rejected)
+		}
+		if _, err := os.Lstat(filepath.Join(cwd, "parent-review.json")); !os.IsNotExist(err) {
+			t.Fatalf("parent traversal created an artifact: %v", err)
 		}
 	}
 	return data
@@ -169,19 +174,21 @@ func checkPostInventoryCLI(t *testing.T, root, binary string) {
 			if err := schemas[inventoryV2].Validate(decodeSchemaJSON(t, "generated inventory", payload)); err != nil {
 				t.Fatal(err)
 			}
-			writeOfflineFixture(t, cwd, "inventory.json", []byte("replace me"))
+			writeOfflineFixture(t, cwd, "inventory.json", []byte("existing inventory"))
 			repeat := runProduct(t, binary, cwd, "inventory-post-json", "--spec", "openapi.json", "--output", "inventory.json")
-			if repeat != got || !bytes.Equal(payload, readFixture(t, cwd, "inventory.json")) {
-				t.Fatal("inventory replacement did not reproduce the same artifact")
+			if repeat.code != 2 || repeat.stdout != "" || string(readFixture(t, cwd, "inventory.json")) != "existing inventory" {
+				t.Fatalf("existing inventory was not preserved: %+v", repeat)
 			}
 			if err := os.Link(filepath.Join(cwd, "openapi.json"), filepath.Join(cwd, "alias.json")); err != nil {
 				t.Fatal(err)
 			}
 			conflict := runProduct(t, binary, cwd, "inventory-post-json", "--spec", "openapi.json", "--output", "alias.json")
 			if conflict.code != 2 || conflict.stdout != "" ||
-				conflict.stderr != offlineGolden(t, root, "inventory-post-json/output-spec-conflict").Stderr ||
 				string(readFixture(t, cwd, "alias.json")) != tc.spec {
 				t.Fatalf("inventory changed its input alias: %+v", conflict)
+			}
+			if err := os.Remove(filepath.Join(cwd, "alias.json")); err != nil {
+				t.Fatal(err)
 			}
 			if runtime.GOOS != "windows" {
 				if err := os.Symlink("openapi.json", filepath.Join(cwd, "linked.json")); err != nil {

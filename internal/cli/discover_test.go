@@ -10,7 +10,7 @@ import (
 	"github.com/natori-hrj/vintar/internal/discovery"
 )
 
-func TestDiscoverDraftSpecCWDPrecedesInputReads(t *testing.T) {
+func TestDiscoverRejectsUnsafeSpec(t *testing.T) {
 	parent := t.TempDir()
 	cwd := filepath.Join(parent, "work")
 	if err := os.Mkdir(cwd, 0755); err != nil {
@@ -28,26 +28,27 @@ func TestDiscoverDraftSpecCWDPrecedesInputReads(t *testing.T) {
 	}
 	link := filepath.Join(cwd, "link.json")
 	if err := os.Symlink(bad, link); err != nil {
-		t.Fatal(err)
+		t.Skipf("symlink unavailable: %v", err)
 	}
 	dangling := filepath.Join(cwd, "dangling.json")
 	if err := os.Symlink(filepath.Join(parent, "absent-subdir", "absent.json"), dangling); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name, spec, want string
+		name, spec string
 	}{
-		{"outside malformed", bad, "Error: Spec is outside the current working directory. Run from a directory that contains the spec.\n"},
-		{"outside valid and missing selection", valid, "Error: Spec is outside the current working directory. Run from a directory that contains the spec.\n"},
-		{"outside absent", "../private-absent/other.json", "Error: Spec is outside the current working directory. Run from a directory that contains the spec.\n"},
-		{"outside via symlink", link, "Error: Spec is outside the current working directory. Run from a directory that contains the spec.\n"},
-		{"outside via dangling symlink", dangling, "Error: Spec is outside the current working directory. Run from a directory that contains the spec.\n"},
-		{"inside absent", "private-absent.json", "Error: invalid OpenAPI spec. Check the local file format, declarations, references, and limits.\n"},
+		{"absolute malformed", bad},
+		{"absolute valid", valid},
+		{"parent traversal", "../private-absent/other.json"},
+		{"relative symlink", "link.json"},
+		{"relative dangling symlink", "dangling.json"},
+		{"missing", "private-absent.json"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var out, errOut bytes.Buffer
 			code := Run(context.Background(), []string{"discover", "--spec", tc.spec, "--selection", "private-selection.toml", "--drafts-dir", "drafts"}, &out, &errOut)
-			if code != 2 || out.Len() != 0 || errOut.String() != tc.want {
+			if code != 2 || out.Len() != 0 || !bytes.Contains(errOut.Bytes(), []byte("invalid OpenAPI spec")) ||
+				bytes.Contains(errOut.Bytes(), []byte(tc.spec)) {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, &out, &errOut)
 			}
 			if _, err := os.Stat("drafts"); !os.IsNotExist(err) {
@@ -59,7 +60,8 @@ func TestDiscoverDraftSpecCWDPrecedesInputReads(t *testing.T) {
 
 func TestDiscoverSelectionParseDiagnostic(t *testing.T) {
 	dir := t.TempDir()
-	spec, selection, output := filepath.Join(dir, "openapi.json"), filepath.Join(dir, "selection.toml"), filepath.Join(dir, "report.json")
+	t.Chdir(dir)
+	spec, selection, output := "openapi.json", "selection.toml", "report.json"
 	if err := os.WriteFile(spec, []byte(`{"openapi":"3.1.0","paths":{}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +115,7 @@ func TestDiscoverDraftCanBeReviewedOffline(t *testing.T) {
 	const answers = `{"version":1,"expected_verdict":"not_detected","parameters":{"q":{"value":"private-baseline-marker"}}}`
 	dir := t.TempDir()
 	t.Chdir(dir)
-	filename := filepath.Join(dir, name)
+	filename := name
 	if err := os.WriteFile(filename, []byte(spec), 0600); err != nil {
 		t.Fatal(err)
 	}

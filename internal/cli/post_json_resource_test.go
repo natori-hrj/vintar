@@ -15,13 +15,14 @@ import (
 
 func TestPostJSONResourceFailureDoesNotPublish(t *testing.T) {
 	dir := t.TempDir()
+	t.Chdir(dir)
 	write := func(name, data string) string {
 		t.Helper()
 		filename := filepath.Join(dir, name)
 		if err := os.WriteFile(filename, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
-		return filename
+		return name
 	}
 	var spec strings.Builder
 	spec.WriteString(`{"openapi":"3.1.2","components":{"schemas":{"Shared":{"type":"string","description":"`)
@@ -49,7 +50,7 @@ func TestPostJSONResourceFailureDoesNotPublish(t *testing.T) {
 	answers := write("answers.json", string(answer))
 	for _, command := range []string{"inventory-post-json", "review-post-json"} {
 		t.Run(command, func(t *testing.T) {
-			output := filepath.Join(dir, command+".json")
+			output := command + ".json"
 			args := []string{command, "--spec", specPath, "--output", output}
 			if command == "review-post-json" {
 				args = append(args, "--inventory", inventory, "--answers", answers)

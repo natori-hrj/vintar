@@ -19,9 +19,19 @@ func writeBatchInput(t *testing.T, dir, name, data string) string {
 	return path
 }
 
+func loadTestBatch(t *testing.T, rootPath, source string, budget int64) ([]Case, error) {
+	t.Helper()
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	return LoadBatch(t.Context(), root, source, budget)
+}
+
 func TestLoadBatchOrderAndBudget(t *testing.T) {
 	dir := t.TempDir()
-	last := writeBatchInput(t, dir, "z.toml", v1)
+	writeBatchInput(t, dir, "z.toml", v1)
 	writeBatchInput(t, dir, "a.toml", strings.Replace(v1, `id = "example"`, `id = "first"`, 1))
 	writeBatchInput(t, dir, "ignored.txt", "not TOML")
 	nested := filepath.Join(dir, "subdir")
@@ -29,14 +39,14 @@ func TestLoadBatchOrderAndBudget(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBatchInput(t, nested, "ignored.toml", "not TOML")
-	cases, err := LoadBatch(dir+string(os.PathSeparator), 12)
+	cases, err := loadTestBatch(t, dir, ".", 12)
 	if err != nil || len(cases) != 2 || cases[0].ID != "first" || cases[1].ID != "example" {
 		t.Fatalf("ordered selection: got %d cases; %v", len(cases), err)
 	}
-	if cases, err := LoadBatch(last, 6); err != nil || len(cases) != 1 || cases[0].ID != "example" {
+	if cases, err := loadTestBatch(t, dir, "z.toml", 6); err != nil || len(cases) != 1 || cases[0].ID != "example" {
 		t.Fatalf("single-file selection: got %d cases; %v", len(cases), err)
 	}
-	if cases, err := LoadBatch(dir, 11); err == nil || cases != nil {
+	if cases, err := loadTestBatch(t, dir, ".", 11); err == nil || cases != nil {
 		t.Fatal("insufficient aggregate budget admitted cases")
 	}
 }
@@ -56,7 +66,7 @@ func TestLoadBatchRejectsWholeSelection(t *testing.T) {
 			dir := t.TempDir()
 			writeBatchInput(t, dir, "a.toml", tc.first)
 			writeBatchInput(t, dir, "b.toml", tc.second)
-			if cases, err := LoadBatch(dir, 12); cases != nil || err == nil || err.Error() != tc.want {
+			if cases, err := loadTestBatch(t, dir, ".", 12); cases != nil || err == nil || err.Error() != tc.want {
 				t.Fatalf("got %d cases and error %v; want no cases and %q", len(cases), err, tc.want)
 			}
 		})
@@ -65,13 +75,13 @@ func TestLoadBatchRejectsWholeSelection(t *testing.T) {
 
 func TestLoadBatchRejectsInvalidEntriesAndSize(t *testing.T) {
 	dir := t.TempDir()
-	if cases, err := LoadBatch(dir, 1); cases != nil || err == nil {
+	if cases, err := loadTestBatch(t, dir, ".", 1); cases != nil || err == nil {
 		t.Fatal("empty selection admitted")
 	}
 	if err := os.Mkdir(filepath.Join(dir, "dir.toml"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if cases, err := LoadBatch(dir, 6); cases != nil || err == nil {
+	if cases, err := loadTestBatch(t, dir, ".", 6); cases != nil || err == nil {
 		t.Fatal("directory entry admitted as a case")
 	}
 	large := t.TempDir()
@@ -79,12 +89,12 @@ func TestLoadBatchRejectsInvalidEntriesAndSize(t *testing.T) {
 		name := fmt.Sprintf("%03d.toml", i)
 		writeBatchInput(t, large, name, strings.Replace(v1, `"example"`, fmt.Sprintf(`"case-%d"`, i), 1))
 		if i == maxBatchCases-1 {
-			if cases, err := LoadBatch(large, 6*maxBatchCases); err != nil || len(cases) != maxBatchCases {
+			if cases, err := loadTestBatch(t, large, ".", 6*maxBatchCases); err != nil || len(cases) != maxBatchCases {
 				t.Fatalf("selection at limit: got %d cases; %v", len(cases), err)
 			}
 		}
 	}
-	if cases, err := LoadBatch(large, 6*(maxBatchCases+1)); cases != nil || err == nil || err.Error() != "too many regression cases" {
+	if cases, err := loadTestBatch(t, large, ".", 6*(maxBatchCases+1)); cases != nil || err == nil || err.Error() != "too many regression cases" {
 		t.Fatalf("oversized selection: got %d cases; %v", len(cases), err)
 	}
 }
@@ -98,8 +108,8 @@ func TestLoadBatchRejectsSourceAndEntrySymlinks(t *testing.T) {
 	}
 	// The link is the only .toml entry. Following it would yield a valid
 	// case rather than failing for a duplicate ID or a second bad entry.
-	for _, path := range []string{entryDir, link} {
-		if cases, err := LoadBatch(path, 12); cases != nil || err == nil {
+	for _, path := range []string{".", "link.toml"} {
+		if cases, err := loadTestBatch(t, entryDir, path, 12); cases != nil || err == nil {
 			t.Fatal("link admitted as a case")
 		}
 	}
@@ -109,7 +119,7 @@ func TestLoadBatchRejectsSourceAndEntrySymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBatchInput(t, dir, "real.toml", v1)
-	if cases, err := LoadBatch(dir, 6); err != nil || len(cases) != 1 {
+	if cases, err := loadTestBatch(t, parent, "cases", 6); err != nil || len(cases) != 1 {
 		t.Fatalf("unlinked directory must load: got %d cases; %v", len(cases), err)
 	}
 	dirLink := filepath.Join(parent, "directory-link")
@@ -117,7 +127,7 @@ func TestLoadBatchRejectsSourceAndEntrySymlinks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, suffix := range []string{"", string(os.PathSeparator), string(os.PathSeparator) + "."} {
-		if cases, err := LoadBatch(dirLink+suffix, 12); cases != nil || err == nil {
+		if cases, err := loadTestBatch(t, parent, "directory-link"+suffix, 12); cases != nil || err == nil {
 			t.Fatal("linked directory admitted as a case source")
 		}
 	}
@@ -131,7 +141,7 @@ func TestReadCaseRejectsReplacementAfterSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer root.Close()
-	inputs, err := caseInputs(root)
+	inputs, err := caseInputs(t.Context(), root)
 	if err != nil || len(inputs) != 1 {
 		t.Fatalf("selection: got %d cases; %v", len(inputs), err)
 	}
@@ -139,7 +149,7 @@ func TestReadCaseRejectsReplacementAfterSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	writeBatchInput(t, dir, "selected.toml", v1)
-	if data, err := readCase(root, inputs[0]); data != nil || err == nil {
+	if data, err := readCase(t.Context(), root, inputs[0]); data != nil || err == nil {
 		t.Fatal("replacement file admitted")
 	}
 }

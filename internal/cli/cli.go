@@ -73,21 +73,8 @@ func runCommand(ctx context.Context, path string, args arguments, stdout, stderr
 		if !args.has("authorized") {
 			return diagnostic(stderr, 2, "explicit authorization is required.")
 		}
-	case "vintar discover":
-		output, drafts := args.has("output"), args.has("drafts-dir")
-		switch {
-		case output == drafts:
-			return diagnostic(stderr, 2, "Choose exactly one of --output or --drafts-dir.")
-		case drafts && !args.has("selection"):
-			return diagnostic(stderr, 2, "Draft export requires --selection. Supply a reviewed selection file.")
-		}
-		return runDiscover(ctx, args, stdout, stderr)
-	case "vintar inventory-post-json":
-		return runPostJSONInventory(ctx, args, stdout, stderr)
-	case "vintar review-draft":
-		return runOfflineReview(ctx, args, stdout, stderr, false)
-	case "vintar review-post-json":
-		return runOfflineReview(ctx, args, stdout, stderr, true)
+	case "vintar discover", "vintar inventory-post-json", "vintar review-draft", "vintar review-post-json":
+		return runOffline(ctx, path, args, stdout, stderr)
 	case "vintar http send":
 		return runHTTPSend(ctx, args, stdout, stderr)
 	}
