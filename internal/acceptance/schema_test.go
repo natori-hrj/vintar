@@ -159,7 +159,7 @@ func TestPublishedSchemas(t *testing.T) {
 
 	t.Run("case-v2", func(t *testing.T) {
 		published := readFixture(t, root, "schemas/"+caseSchema)
-		packaged := readFixture(t, root, "src/vintar/schemas/"+caseSchema)
+		packaged := readFixture(t, root, "tests/fixtures/regression-case-v2-python-release.schema.json")
 		if !bytes.Equal(published, packaged) {
 			t.Fatal("packaged and published v2 case schemas differ")
 		}

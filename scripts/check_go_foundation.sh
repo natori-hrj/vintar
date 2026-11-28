@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Run with Bash. GO_ROOT may point to a verified Go distribution; default to PATH.
-# For a separate, optional race run on a supported host with a C toolchain:
+# For the separate race gate on a supported host with a C toolchain:
 # GOTOOLCHAIN=local CGO_ENABLED=1 go test -count=1 -race ./...
 set -euo pipefail
 
@@ -65,6 +65,7 @@ if [[ -n $unformatted ]]; then
 fi
 go mod download
 go mod verify
+go mod tidy -diff
 go test -count=1 ./...
 go vet ./...
 

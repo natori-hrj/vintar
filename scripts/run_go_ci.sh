@@ -118,14 +118,15 @@ install_go() {
     rm -- "$archive"
 }
 
-phase='Gitleaks history scan'
-# The existing helper verifies the pinned archive even when cached locally.
+phase='Gitleaks history scan and scanner checks'
 if [[ ${GITHUB_ACTIONS:-} == true ]]; then
-    XDG_CACHE_HOME="$scratch/gitleaks-cache" python3 scripts/scan_git_history.py \
-        2>&1 | tee "$results/gitleaks.log"
-else
-    python3 scripts/scan_git_history.py 2>&1 | tee "$results/gitleaks.log"
+    export XDG_CACHE_HOME="$scratch/gitleaks-cache"
+    unset VINTAR_GITLEAKS_ARCHIVE
 fi
+{
+    bash scripts/scan_git_history.sh
+    bash scripts/test_scan_git_history.sh
+} 2>&1 | tee "$results/gitleaks.log"
 
 for i in "${!versions[@]}"; do
     version=${versions[i]}
@@ -150,6 +151,14 @@ for i in "${!versions[@]}"; do
         bash scripts/check_go_foundation.sh 2>&1 | tee "$results/$version/foundation.log"
     touch -- "$results/$version/foundation.ok"
 done
+
+phase='Go race tests'
+(
+    export GOROOT="$scratch/go1.27.4" CGO_ENABLED=1
+    export PATH="$GOROOT/bin:$PATH"
+    export GOMODCACHE="$scratch/product-modules" GOCACHE="$scratch/go1.27.4-check-cache"
+    go test -mod=readonly -count=1 -race ./...
+) 2>&1 | tee "$results/race.log"
 
 phase="govulncheck $govuln_version installation or scan"
 (

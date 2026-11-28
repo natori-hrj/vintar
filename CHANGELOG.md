@@ -2,17 +2,18 @@
 
 ## [Unreleased]
 
-**Go distribution preparation**
-
-- Prepare reproducible CGO-free Go archives for Linux amd64/arm64, macOS
-  amd64/arm64, and Windows amd64, with SHA-256 manifests, linked Go dependency
-  SBOMs, and unsigned provenance. Rehearse the candidate and version-qualified
-  `go install` offline. No release, Go module tag, or artifact has been
-  published; the Python v0.6.0 PyPI release is unchanged.
-- Document the Pure Go migration and narrower candidate scope. Public
-  `verify`, `sqli verify`, and both case-materialization commands remain
-  unavailable in the Go candidate. C5/C7 compatibility work is suspended;
-  cross-builds are not native platform acceptance.
+- Make Go the active build and test implementation. Retire Python source,
+  packaging, test tooling and workflows from the development tree. Preserve
+  Python releases in Git history and PyPI and retain data used by Go tests.
+- Consolidate CI around Go formatting, tests, vet, race, architecture and
+  public contract checks, module verification, Gitleaks and govulncheck.
+- Start from a checkout with `go install ./cmd/vintar`; no Go module tag,
+  release or artifact has been published. The distribution rehearsal is
+  preserved on its historical branch and remains paused.
+- `discover` now publishes a single versioned `drafts.json` bundle. Regenerate
+  old drafts and select the input explicitly with `review-draft --input-id`.
+  Public `verify`, `sqli verify`, and both case-materialization commands remain
+  unavailable; C5/C7 compatibility work is suspended.
 - Record the approved compatibility exceptions: refuse concealed symlink
   traversal in draft destinations and bound POST operation-definition digest
   work across each command. The separate review baseline body limit remains
