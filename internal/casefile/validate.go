@@ -200,8 +200,11 @@ func (v *validator) request(version Version, raw any) Request {
 
 func (v *validator) queryPairs(version Version, raw any) []QueryPair {
 	items, ok := raw.([]any)
-	if version == Version1 {
+	v1 := version == Version1
+	maxName := 256
+	if v1 {
 		v.require(ok && len(items) <= 32, "invalid v1 parameter list")
+		maxName = 128
 	} else {
 		v.require(ok && 1 <= len(items) && len(items) <= 128, "invalid v2 parameter list")
 	}
@@ -210,23 +213,22 @@ func (v *validator) queryPairs(version Version, raw any) []QueryPair {
 	}
 	out := make([]QueryPair, 0, len(items))
 	for _, item := range items {
-		if version == Version1 {
+		var name, value any
+		if v1 {
 			m := v.table(item, "invalid v1 parameter fields", "name", "value")
-			out = append(out, QueryPair{
-				Name:  v.text(m["name"], 1, 128, true),
-				Value: v.text(m["value"], 0, 2048, true),
-			})
+			name, value = m["name"], m["value"]
 		} else {
 			pair, ok := item.([]any)
 			if !ok || len(pair) != 2 {
 				v.require(false, "invalid v2 parameter pair")
 				return nil
 			}
-			out = append(out, QueryPair{
-				Name:  v.text(pair[0], 1, 256, false),
-				Value: v.text(pair[1], 0, 2048, false),
-			})
+			name, value = pair[0], pair[1]
 		}
+		out = append(out, QueryPair{
+			Name:  v.text(name, 1, maxName, v1),
+			Value: v.text(value, 0, 2048, v1),
+		})
 	}
 	return out
 }

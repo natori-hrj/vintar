@@ -138,6 +138,7 @@ func TestMarshalBatchReleasedProjection(t *testing.T) {
 				if pretty != bytes.Contains(data, []byte("\n  \"")) || (!pretty && bytes.Count(data, []byte{'\n'}) != 1) {
 					t.Fatal("unexpected report indentation")
 				}
+				assertReleasedEncoding(t, data, pretty)
 				got := writerJSON(t, data)
 				if err := schema.Validate(got); err != nil {
 					t.Fatal(err)
@@ -322,12 +323,36 @@ func TestMarshalBatchFactVariants(t *testing.T) {
 			if err := schema.Validate(writerJSON(t, data)); err != nil {
 				t.Fatal(err)
 			}
+			assertReleasedEncoding(t, data, false)
 			if !bytes.Contains(data, []byte(tc.contains)) {
 				t.Fatalf("missing projection %q: %s", tc.contains, data)
 			}
 			tc.breakIt(&records[0].Decision)
 			assertNoWriterOutput(t, []string{"a"}, records)
 		})
+	}
+}
+
+// The original writer encoded JSON objects with sorted keys. Check wire
+// bytes separately from the schema and golden-value comparisons.
+func assertReleasedEncoding(t *testing.T, data []byte, pretty bool) {
+	t.Helper()
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.UseNumber()
+	var decoded map[string]any
+	if err := decoder.Decode(&decoded); err != nil {
+		t.Fatal(err)
+	}
+	var sorted bytes.Buffer
+	encoder := json.NewEncoder(&sorted)
+	if pretty {
+		encoder.SetIndent("", "  ")
+	}
+	if err := encoder.Encode(decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(sorted.Bytes(), data) {
+		t.Fatalf("report changed its wire encoding: %s", data)
 	}
 }
 

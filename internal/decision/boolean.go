@@ -236,22 +236,21 @@ func applyRecordedConfirmation(r *Result, saved *Confirmation, facts Facts) bool
 	}
 	hasFacts := facts.Operational != nil || facts.Confirmation != nil
 	if saved == nil || !saved.Configured {
-		return !hasFacts && (saved == nil ||
-			(saved.Status == "not_configured" && saved.Reason == nil && saved.RequestCount == 0))
+		return !hasFacts && validInactiveConfirmation(saved)
 	}
 	c := *saved
+	if c.Status == "not_eligible" {
+		if hasFacts || r.Reason == "boolean_candidate" || !validInactiveConfirmation(&c) {
+			return false
+		}
+		c.Reason = copyPointer(c.Reason)
+		r.Confirmation = &c
+		return true
+	}
 	if c.Reason == nil || c.RequestCount < 0 || c.RequestCount > 12 {
 		return false
 	}
 	reason := *c.Reason
-	if c.Status == "not_eligible" {
-		if hasFacts || r.Reason == "boolean_candidate" || c.RequestCount != 0 || reason != "initial_not_eligible" {
-			return false
-		}
-		c.Reason = &reason
-		r.Confirmation = &c
-		return true
-	}
 	if r.Reason != "boolean_candidate" {
 		return false
 	}

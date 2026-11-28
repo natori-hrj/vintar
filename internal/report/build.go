@@ -16,67 +16,31 @@ type Record struct {
 
 var errBatchInput = errors.New("invalid batch report input")
 
-// object is private to the projection. Maps give encoding/json a consistent
-// lexicographic key order, including inside nested report sections.
-type object map[string]any
-
 // MarshalBatch produces one released-shape v1 report followed by a newline.
 // Executed records must be a nonempty prefix of planned. An invalid input
 // produces no report, exit code 2 and a fixed error that never echoes input.
 func MarshalBatch(planned []string, executed []Record, pretty bool) ([]byte, int, error) {
-	if len(executed) == 0 || len(executed) > len(planned) || len(planned) > maxCaseCount {
+	if len(executed) == 0 || len(executed) > len(planned) || !validPlannedIDs(planned) {
 		return nil, 2, errBatchInput
 	}
-	seen := make(map[string]bool, len(planned))
-	for _, id := range planned {
-		if seen[id] || !caseID.MatchString(id) {
-			return nil, 2, errBatchInput
-		}
-		seen[id] = true
-	}
-
-	outcomes := make([]object, 0, len(executed))
-	counts := Counts{NotRun: len(planned) - len(executed)}
-	var used int64
+	outcomes := make([]publicOutcome, 0, len(executed))
+	totals := batchTotals{counts: Counts{NotRun: len(planned) - len(executed)}}
 	for i, record := range executed {
 		r := record.Decision
-		if record.CaseID != planned[i] || !validVerdict(record.Expected) ||
-			decision.ValidateResult(r) != nil || !validPublicProjection(r) || r.RequestCount > maxJSONCount-used {
-			return nil, 2, errBatchInput
-		}
-		used += r.RequestCount
-		match := r.Verdict == record.Expected
-		status := (Outcome{ActualVerdict: string(r.Verdict), ExpectationMatch: match}).statusFromVerdict()
-		switch status {
-		case Pass:
-			counts.Pass++
-		case Fail:
-			counts.Fail++
-		case Inconclusive:
-			counts.Inconclusive++
-		default:
+		status, match := classifyOutcome(record.Expected, r.Verdict)
+		if record.CaseID != planned[i] || decision.ValidateResult(r) != nil ||
+			!validPublicProjection(r) || totals.add(status, r.RequestCount) != nil {
 			return nil, 2, errBatchInput
 		}
 		outcomes = append(outcomes, projectOutcome(record, match, status))
 	}
-	status, exit := counts.result()
-	doc := object{
-		"schema_version":    BatchVersion,
-		"report_type":       BatchType,
-		"status":            status,
-		"complete":          counts.NotRun == 0,
-		"exit_code":         exit,
-		"planned_case_ids":  planned,
-		"executed_case_ids": planned[:len(executed)],
-		"not_run_case_ids":  planned[len(executed):],
-		"planned_count":     len(planned),
-		"executed_count":    len(executed),
-		"requests_used":     used,
-		"outcomes":          outcomes,
-		"counts": object{
-			"pass": counts.Pass, "fail": counts.Fail,
-			"inconclusive": counts.Inconclusive, "not_run": counts.NotRun,
-		},
+	status, exit := totals.counts.result()
+	doc := batchEnvelope[publicOutcome]{
+		SchemaVersion: BatchVersion, ReportType: BatchType,
+		Status: status, Complete: totals.counts.NotRun == 0, ExitCode: exit,
+		PlannedIDs: planned, ExecutedIDs: planned[:len(executed)], NotRunIDs: planned[len(executed):],
+		PlannedCount: len(planned), ExecutedCount: len(executed),
+		RequestsUsed: totals.requests, Counts: totals.counts, Outcomes: outcomes,
 	}
 	var data []byte
 	var err error
@@ -91,69 +55,116 @@ func MarshalBatch(planned []string, executed []Record, pretty bool) ([]byte, int
 	return append(data, '\n'), exit, nil
 }
 
-func projectOutcome(record Record, match bool, status Status) object {
+type publicOutcome struct {
+	ActualReasonCode string              `json:"actual_reason_code"`
+	ActualVerdict    decision.Verdict    `json:"actual_verdict"`
+	CaseID           string              `json:"case_id"`
+	CheckType        decision.Check      `json:"check_type,omitempty"`
+	Confirmation     *publicConfirmation `json:"confirmation,omitempty"`
+	DecisionFacts    publicFacts         `json:"decision_facts,omitempty"`
+	Error            *publicAnalysis     `json:"error,omitempty"`
+	ExpectationMatch bool                `json:"expectation_match"`
+	ExpectedVerdict  decision.Verdict    `json:"expected_verdict"`
+	RequestCount     int64               `json:"request_count"`
+	Status           Status              `json:"status"`
+	Timing           *publicAnalysis     `json:"timing,omitempty"`
+	Verification     *publicVerification `json:"verification,omitempty"`
+}
+
+type publicConfirmation struct {
+	Configured   bool    `json:"configured"`
+	Reason       *string `json:"reason_code"`
+	RequestCount int64   `json:"request_count"`
+	Status       string  `json:"status"`
+}
+
+type publicAnalysis struct {
+	DBMS         string `json:"dbms,omitempty"`
+	Reason       string `json:"reason_code"`
+	RequestCount int64  `json:"request_count"`
+	SignatureID  string `json:"signature_id,omitempty"`
+	Status       string `json:"status"`
+}
+
+type publicVerification struct {
+	CheckType     string              `json:"check_type"`
+	Confidence    *float64            `json:"confidence"`
+	Evidence      *publicSimilarity   `json:"evidence"`
+	Failures      []publicFailure     `json:"failures"`
+	Observations  []publicObservation `json:"observations"`
+	Reason        string              `json:"reason_code"`
+	RequestCount  int64               `json:"request_count"`
+	SchemaVersion int                 `json:"schema_version"`
+	Verdict       decision.Verdict    `json:"verdict"`
+}
+
+type publicFailure struct {
+	Elapsed *float64 `json:"elapsed"`
+	Reason  string   `json:"error"`
+	Kind    string   `json:"kind"`
+}
+
+type publicSimilarity struct {
+	BaselineFalse float64 `json:"baseline_false_similarity"`
+	BaselineTrue  float64 `json:"baseline_true_similarity"`
+	TrueFalse     float64 `json:"true_false_similarity"`
+}
+
+type publicObservation struct {
+	BodyDigest string  `json:"body_digest"`
+	BodySize   int64   `json:"body_size"`
+	Elapsed    float64 `json:"elapsed"`
+	Kind       string  `json:"kind"`
+	StatusCode int     `json:"status_code"`
+	Truncated  bool    `json:"truncated"`
+}
+
+func projectOutcome(record Record, match bool, status Status) publicOutcome {
 	r := record.Decision
-	o := object{
-		"case_id": record.CaseID, "expected_verdict": record.Expected,
-		"actual_verdict": r.Verdict, "actual_reason_code": r.Reason,
-		"request_count": r.RequestCount, "expectation_match": match, "status": status,
+	o := publicOutcome{
+		CaseID: record.CaseID, ExpectedVerdict: record.Expected, ActualVerdict: r.Verdict,
+		ActualReasonCode: r.Reason, RequestCount: r.RequestCount, ExpectationMatch: match, Status: status,
+		DecisionFacts: projectFacts(r.Facts),
 	}
 	switch r.Check {
 	case decision.Boolean:
-		c := r.Confirmation
-		if c == nil {
-			c = &decision.Confirmation{Status: "not_configured"}
+		o.Confirmation = &publicConfirmation{Status: "not_configured"}
+		if c := r.Confirmation; c != nil {
+			*o.Confirmation = publicConfirmation{c.Configured, c.Reason, c.RequestCount, c.Status}
 		}
-		o["confirmation"] = object{
-			"configured": c.Configured, "status": c.Status, "reason_code": c.Reason,
-			"request_count": c.RequestCount,
-		}
-		o["verification"] = projectVerification(r.Verification)
+		o.Verification = projectVerification(r.Verification)
 	case decision.Time:
-		o["check_type"] = r.Check
-		o["timing"] = projectAnalysis(r.Timing.Status, r.Timing.Reason, r.Timing.RequestCount)
+		t := r.Timing
+		o.CheckType = r.Check
+		o.Timing = &publicAnalysis{Reason: t.Reason, RequestCount: t.RequestCount, Status: t.Status}
 	case decision.Error:
-		o["check_type"] = r.Check
 		e := r.Error
-		section := projectAnalysis(e.Status, e.Reason, e.RequestCount)
-		if e.Reason == "dbms_error_disclosed" {
-			section["dbms"], section["signature_id"] = e.DBMS, e.SignatureID
-		}
-		o["error"] = section
-	}
-	if facts := projectFacts(r.Facts); facts != nil {
-		o["decision_facts"] = facts
+		o.CheckType = r.Check
+		o.Error = &publicAnalysis{DBMS: e.DBMS, Reason: e.Reason, RequestCount: e.RequestCount, SignatureID: e.SignatureID, Status: e.Status}
 	}
 	return o
 }
 
-func projectAnalysis(status, reason string, count int64) object {
-	return object{"status": status, "reason_code": reason, "request_count": count}
-}
-
-func projectVerification(v *decision.Verification) object {
-	observations := make([]object, 0, len(v.Observations))
-	for _, o := range v.Observations {
-		observations = append(observations, object{
-			"kind": o.Kind, "status_code": o.StatusCode, "body_size": o.BodySize,
-			"elapsed": o.Elapsed, "body_digest": o.BodyDigest, "truncated": o.Truncated,
-		})
+func projectVerification(v *decision.Verification) *publicVerification {
+	out := &publicVerification{
+		SchemaVersion: BatchVersion, CheckType: "sqli_boolean",
+		Verdict: v.Verdict, Reason: v.Reason, RequestCount: v.RequestCount, Confidence: v.Confidence,
+		Observations: make([]publicObservation, 0, len(v.Observations)),
+		Failures:     make([]publicFailure, 0, len(v.Failures)),
 	}
-	failures := make([]object, 0, len(v.Failures))
-	for _, f := range v.Failures {
-		failures = append(failures, object{"kind": f.Kind, "error": f.Reason, "elapsed": f.Elapsed})
-	}
-	var evidence object
 	if e := v.Evidence; e != nil {
-		evidence = object{
-			"baseline_false_similarity": e.BaselineFalse,
-			"baseline_true_similarity":  e.BaselineTrue,
-			"true_false_similarity":     e.TrueFalse,
+		out.Evidence = &publicSimilarity{
+			BaselineFalse: e.BaselineFalse, BaselineTrue: e.BaselineTrue, TrueFalse: e.TrueFalse,
 		}
 	}
-	return object{
-		"schema_version": BatchVersion, "check_type": "sqli_boolean",
-		"verdict": v.Verdict, "reason_code": v.Reason, "request_count": v.RequestCount,
-		"observations": observations, "failures": failures, "evidence": evidence, "confidence": v.Confidence,
+	for _, o := range v.Observations {
+		out.Observations = append(out.Observations, publicObservation{
+			BodyDigest: o.BodyDigest, BodySize: o.BodySize, Elapsed: o.Elapsed,
+			Kind: o.Kind, StatusCode: o.StatusCode, Truncated: o.Truncated,
+		})
 	}
+	for _, f := range v.Failures {
+		out.Failures = append(out.Failures, publicFailure{Elapsed: f.Elapsed, Reason: f.Reason, Kind: f.Kind})
+	}
+	return out
 }

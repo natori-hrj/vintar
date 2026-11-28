@@ -103,16 +103,26 @@ func validArchivedBoolean(r Result) bool {
 			return false
 		}
 	}
-	c := r.Confirmation
-	switch {
-	case c == nil:
+	return validInactiveConfirmation(r.Confirmation)
+}
+
+// Inactive confirmation has the same wire-independent constraints in
+// current and archived summaries.
+func validInactiveConfirmation(c *Confirmation) bool {
+	if c == nil {
 		return true
-	case c.Status == "not_configured":
-		return !c.Configured && c.Reason == nil && c.RequestCount == 0
-	case c.Status == "not_eligible":
-		return c.Configured && c.Reason != nil && *c.Reason == "initial_not_eligible" && c.RequestCount == 0
 	}
-	return false
+	if c.RequestCount != 0 {
+		return false
+	}
+	switch c.Status {
+	case "not_configured":
+		return !c.Configured && c.Reason == nil
+	case "not_eligible":
+		return c.Configured && c.Reason != nil && *c.Reason == "initial_not_eligible"
+	default:
+		return false
+	}
 }
 
 func booleanKind(kind string) bool { return kind == "baseline" || kind == "true" || kind == "false" }
