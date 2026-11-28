@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -29,7 +28,7 @@ func TestSendRequestTargetAndOptions(t *testing.T) {
 		rawQuery          *string
 	}{
 		{"preserve", "?original=%2F+&x=%41", path + "?original=%2F+&x=%41", nil},
-		{"preserve escaped delimiters", "?k%26=%252f%23%40&k%26=%2b&word=%c3%A9#ignored", path + "?k%26=%252f%23%40&k%26=%2b&word=%c3%A9", nil},
+		{"preserve escaped delimiters", "?k%26=%252f%23%40&k%26=%2b&word=%c3%A9", path + "?k%26=%252f%23%40&k%26=%2b&word=%c3%A9", nil},
 		{"preserve bare question mark", "?", path + "?", nil},
 		{"replace", "?original=1", path + "?" + replacement, &replacement},
 		{"clear", "?original=1", path, &empty},
@@ -73,47 +72,6 @@ func TestSendRequestTargetAndOptions(t *testing.T) {
 	}
 }
 
-func TestSendNormalizedPort(t *testing.T) {
-	const target = "/sample%2fitem?key=%2b+&key=%26"
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		if r.Host != r.Context().Value(http.LocalAddrContextKey).(net.Addr).String() || r.RequestURI != target {
-			t.Errorf("Host = %q, request-target = %q", r.Host, r.RequestURI)
-		}
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer srv.Close()
-	base, port, _ := strings.Cut(strings.TrimPrefix(srv.URL, "http://"), ":")
-	var unicodePort strings.Builder
-	for i, c := range port {
-		if i%2 == 0 {
-			unicodePort.WriteRune('٠' + c - '0')
-		} else {
-			unicodePort.WriteRune('𝟘' + c - '0')
-		}
-	}
-	validPorts := []string{"+" + port, unicodePort.String(), "+00" + unicodePort.String(), " 0_" + unicodePort.String() + " "}
-	for i, spelling := range validPorts {
-		res, err := Send(t.Context(), Request{
-			Method: http.MethodGet,
-			URL:    "HTTP://" + base + ":" + spelling + target + "#ignored",
-		}, testTimeout, 4)
-		if err != nil || res.Status != http.StatusNoContent || hits.Load() != int32(i+1) {
-			t.Fatalf("port %q: Send = %+v, %v; requests = %d", spelling, res, err, hits.Load())
-		}
-	}
-	for _, spelling := range []string{"-" + port, "²", "65536", "%38%30", "+", "1:2", "1__", "1_"} {
-		_, err := Send(t.Context(), Request{
-			Method: http.MethodGet,
-			URL:    "http://" + base + ":" + spelling + target,
-		}, testTimeout, 4)
-		if err == nil || err.Error() != "invalid HTTP URL" || hits.Load() != int32(len(validPorts)) {
-			t.Fatalf("port %q: error = %v; requests = %d", spelling, err, hits.Load())
-		}
-	}
-}
-
 func TestSendRejectsURLCredentialsBeforeConnecting(t *testing.T) {
 	var hits atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -126,22 +84,8 @@ func TestSendRejectsURLCredentialsBeforeConnecting(t *testing.T) {
 			Method: http.MethodGet,
 			URL:    "http://" + userinfo + "@" + strings.TrimPrefix(srv.URL, "http://"),
 		}, testTimeout, 4)
-		if err == nil || err.Error() != "HTTP URL must be an absolute http or https URL without user information" || hits.Load() != 0 {
+		if !errors.Is(err, ErrInput) || hits.Load() != 0 {
 			t.Fatalf("Send error = %v, requests = %d; want scrubbed rejection and no request", err, hits.Load())
-		}
-	}
-}
-
-func TestNormalizePortDoesNotRewriteOtherComponents(t *testing.T) {
-	for _, tc := range []struct{ raw, want string }{
-		{"https://[::1]:+٤٤٣/a%2f?x=%3f", "https://[::1]/a%2f?x=%3f"},
-		{"http://[::1]:+٨٠٨٠?x=%3a", "http://[::1]:8080?x=%3a"},
-		{"http://example.invalid:+080/a%2f?x=%2b", "http://example.invalid/a%2f?x=%2b"},
-		{"http://example.invalid:-٠", "http://example.invalid:0"},
-		{"http://example.invalid/path:+١?x=://%3a", "http://example.invalid/path:+١?x=://%3a"},
-	} {
-		if got, ok := normalizePort(tc.raw); !ok || got != tc.want {
-			t.Errorf("normalizePort(%q) = %q, %v; want %q", tc.raw, got, ok, tc.want)
 		}
 	}
 }
@@ -151,8 +95,8 @@ func TestSendPublicRejectsExplicitZeroPort(t *testing.T) {
 		"http://127.0.0.1:0/", "http://127.0.0.1:-0/", "http://127.0.0.1:+0/",
 		"http://127.0.0.1: 0_０ /", "https://[::1]:-٠/",
 	} {
-		_, err := SendPublic(t.Context(), Request{Method: "GET", URL: target}, testTimeout, 10)
-		if err == nil || err.Error() != "explicit zero HTTP port is unsupported" {
+		_, err := Send(t.Context(), Request{Method: "GET", URL: target}, testTimeout, 10)
+		if !errors.Is(err, ErrInput) {
 			t.Errorf("target %q: expected pre-transport zero-port rejection, got %v", target, err)
 		}
 	}
@@ -174,43 +118,11 @@ func TestSendPublicRejectsScopedIPv6(t *testing.T) {
 	defer server.Close()
 
 	scoped := strings.Replace(server.URL, "[::1]", "[::1%25test-zone]", 1)
-	if _, err := SendPublic(t.Context(), Request{Method: "GET", URL: scoped}, testTimeout, 10); err == nil ||
-		err.Error() != "scoped HTTP destinations are unsupported" || hits.Load() != 0 {
+	if _, err := Send(t.Context(), Request{Method: "GET", URL: scoped}, testTimeout, 10); !errors.Is(err, ErrInput) || hits.Load() != 0 {
 		t.Fatalf("unsafe scope handling: %v, requests = %d", err, hits.Load())
 	}
-	if _, err := SendPublic(t.Context(), Request{Method: "GET", URL: server.URL}, testTimeout, 10); err != nil || hits.Load() != 1 {
+	if _, err := Send(t.Context(), Request{Method: "GET", URL: server.URL}, testTimeout, 10); err != nil || hits.Load() != 1 {
 		t.Fatalf("unscoped loopback request failed: %v, requests = %d", err, hits.Load())
-	}
-}
-
-func TestPublicHostCompatibility(t *testing.T) {
-	for _, tc := range []struct{ host, want string }{
-		{"例え.テスト", "xn--r8jz45g.xn--zckzah"},
-		{"xn--r8jz45g.xn--zckzah", "xn--r8jz45g.xn--zckzah"},
-		{"İ.invalid", "xn--i-9bb.invalid"},
-		{"127．0．0．1", "127.0.0.1"},
-		{"[::1]", "[::1]"},
-		{"ｅxample.invalid", ""},
-		{"１２７.0.0.1", ""},
-		{"127.00.0.1", ""},
-		{"%C3%A9.invalid", ""},
-	} {
-		t.Run(tc.host, func(t *testing.T) {
-			raw := "http://" + tc.host + ":8080/fixed"
-			target, err := url.Parse(raw)
-			if err != nil {
-				t.Fatal(err)
-			}
-			authority, _ := publicTargetParts(raw)
-			err = normalizePublicHost(target, authority)
-			if tc.want == "" {
-				if err == nil {
-					t.Fatal("unsupported host was accepted")
-				}
-			} else if err != nil || target.Host != tc.want+":8080" {
-				t.Fatalf("host = %q, %v; want %q", target.Host, err, tc.want)
-			}
-		})
 	}
 }
 
@@ -585,7 +497,7 @@ func TestSendValidationAndErrorScrubbing(t *testing.T) {
 		{"lower limit", "GET", "", "HTTP body limit must be between 1 and 1048576 bytes", time.Second, 0},
 		{"upper limit", "GET", "", "HTTP body limit must be between 1 and 1048576 bytes", time.Second, (1 << 20) + 1},
 		{"method", "SECRET", "", "unsupported HTTP method", time.Second, 1},
-		{"URL", "GET", "http://user:SECRET@localhost/%zz", "invalid HTTP URL", time.Second, 1},
+		{"URL", "GET", "http://user:SECRET@localhost/%zz", ErrInput.Error(), time.Second, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := Send(context.Background(), Request{Method: tc.method, URL: tc.target}, tc.timeout, tc.limit)

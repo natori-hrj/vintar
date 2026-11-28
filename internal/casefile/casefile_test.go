@@ -111,8 +111,9 @@ value = ""`, 1)
 		{"v2 GET", v2Get, Version2, GET},
 		{"v2 POST", v2Post, Version2, POST},
 		{"v2 floating constants", strings.ReplaceAll(v2Post, "version = 2", "version = 2.0"), Version2, POST},
-		{"v1 raw path compatible with HTTPX", strings.Replace(v1, "/items", "/items%ZZ and cats", 1), Version1, GET},
-		{"v1 normalized origin", strings.Replace(v1, "case.invalid/items", "CASE.INVALID:0443/items", 1), Version1, GET},
+		{"v1 escaped path", strings.Replace(v1, "/items", "/items%20and%20cats", 1), Version1, GET},
+		{"v1 normalized origin", strings.Replace(v1, "case.invalid/items", "CASE.INVALID:443/items", 1), Version1, GET},
+		{"v1 ASCII A-label", strings.ReplaceAll(v1, "case.invalid", "xn--bcher-kva.invalid"), Version1, GET},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, err := Parse([]byte(tc.input))
@@ -229,6 +230,9 @@ func TestParseRejectsInvalid(t *testing.T) {
 		{"v1 target query delimiter", v1, "/items", "/items?"},
 		{"v1 target fragment delimiter", v1, "/items", "/items#"},
 		{"v1 target userinfo", v1, "case.invalid/items", "user:secret@case.invalid/items"},
+		{"v1 target dot segment", v1, "/items", "/a/%2E%2E/items"},
+		{"v1 target Unicode host", v1, "case.invalid/items", "bücher.invalid/items"},
+		{"v2 bare query", v2Get, "/items\"", "/items?\""},
 		{"v1 other origin", v1, "case.invalid/items", "other.invalid/items"},
 		{"v1 invalid port", v1, `allowed_origin = "https://case.invalid"`, `allowed_origin = "https://case.invalid:99999"`},
 		{"v1 relative URL", v1, `url = "https://case.invalid/items"`, `url = "/items"`},

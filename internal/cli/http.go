@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"context"
+	"errors"
 	"fmt"
-	"io"
+	"net/textproto"
 	"strings"
 	"time"
 
@@ -11,67 +11,106 @@ import (
 	"github.com/natori-hrj/vintar/internal/execution"
 )
 
-func runHTTPSend(ctx context.Context, args arguments, stdout, stderr io.Writer) int {
-	if !httpSendMethod.MatchString(args.positionals[0]) {
-		return writeText(stdout, stderr, "Only GET and POST are supported.\n", 1)
+func runHTTP(i invocation, args []string) int {
+	const help = "Usage: vintar http send [OPTIONS] METHOD URL\n\nCommands:\n  send  Send one GET or POST request.\n"
+	if len(args) == 1 && isHelp(args[0]) {
+		return writeText(i.stdout, i.stderr, help, 0)
 	}
-	fields, err := parseHTTPFields(args)
-	if err != nil {
-		return writeText(stdout, stderr, err.Error()+"\n", 1)
+	if len(args) == 0 || args[0] != "send" {
+		return diagnostic(i.stderr, badUsage, "expected http send; see vintar http --help")
 	}
-	method := "POST"
-	if strings.EqualFold(args.positionals[0], "GET") {
-		method = "GET"
-	}
-	request := execution.HTTPRequest{
-		Method:  method,
-		URL:     args.positionals[1],
-		Headers: fields.headers,
-		Body:    []byte(args.value("body")),
-	}
-	if len(fields.cookieNames) != 0 {
-		if request.Headers == nil {
-			request.Headers = make(map[string]string)
-		}
-		for name := range request.Headers {
-			if strings.EqualFold(name, "Cookie") {
-				delete(request.Headers, name)
-			}
-		}
-		cookies := make([]string, 0, len(fields.cookieNames))
-		for _, name := range fields.cookieNames {
-			cookies = append(cookies, name+"="+fields.cookies[name])
-		}
-		request.Headers["Cookie"] = strings.Join(cookies, "; ")
-	}
-	if len(fields.params) != 0 {
-		params := make([]casefile.QueryPair, len(fields.params))
-		for i, p := range fields.params {
-			params[i] = casefile.QueryPair{Name: p.name, Value: p.value}
-		}
-		query := casefile.EncodeQuery(params)
-		request.RawQuery = &query
-	}
-	seconds := args.decimals["timeout"]
-	response, err := execution.SendHTTP(ctx, request, time.Duration(seconds*float64(time.Second)), 1<<20)
-	if ctx.Err() != nil {
-		return diagnostic(stderr, 130, "interrupted")
-	}
-	if err != nil {
-		return writeText(stdout, stderr, "HTTP request failed.\n", 1)
-	}
-	text := fmt.Sprintf("Target: %s\nMethod: %s\nStatus: %d\nResponse time: %.3fs\nContent size: %d bytes\n",
-		httpTargetLabel(request.URL), method, response.Status, response.Elapsed.Seconds(), len(response.Body))
-	return writeText(stdout, stderr, text, 0)
+	i.command = command{name: "http send", summary: "Send one GET or POST request.", operands: "METHOD URL"}
+	return runHTTPSend(i, args[1:])
 }
 
-func httpTargetLabel(raw string) string {
-	// The successfully sent URL is absolute. Only display its scheme and
-	// authority, since the path, query and fragment may contain secrets.
-	scheme, authority, _ := strings.Cut(raw, "://")
-	if end := strings.IndexAny(authority, "/?#"); end >= 0 {
-		authority = authority[:end]
+type httpOptions struct {
+	body        string
+	timeout     time.Duration
+	headers     map[string]string
+	cookies     map[string]string
+	cookieOrder []string
+	params      []casefile.QueryPair
+}
+
+func runHTTPSend(i invocation, args []string) int {
+	opts := httpOptions{headers: make(map[string]string), cookies: make(map[string]string)}
+	fs := i.flags()
+	fs.StringVar(&opts.body, "body", "", "Request body.")
+	fs.DurationVar(&opts.timeout, "timeout", 10*time.Second, "Request timeout (100ms to 60s).")
+	fs.DurationVar(&opts.timeout, "t", 10*time.Second, "Alias for -timeout.")
+
+	header := func(raw string) error {
+		name, value, ok := strings.Cut(raw, ":")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !ok || name == "" {
+			return errors.New("invalid header")
+		}
+		opts.headers[textproto.CanonicalMIMEHeaderKey(name)] = value
+		return nil
 	}
-	authority = authority[strings.LastIndexByte(authority, '@')+1:]
-	return scheme + "://" + authority
+	cookie := func(raw string) error {
+		name, value, ok := strings.Cut(raw, "=")
+		name = strings.TrimSpace(name)
+		if !ok || name == "" {
+			return errors.New("invalid cookie")
+		}
+		if _, exists := opts.cookies[name]; !exists {
+			opts.cookieOrder = append(opts.cookieOrder, name)
+		}
+		opts.cookies[name] = value
+		return nil
+	}
+	param := func(raw string) error {
+		name, value, ok := strings.Cut(raw, "=")
+		if !ok || name == "" {
+			return errors.New("invalid query parameter")
+		}
+		opts.params = append(opts.params, casefile.QueryPair{Name: name, Value: value})
+		return nil
+	}
+	fs.Func("header", "Repeatable header (Name: Value); Host is not supported.", header)
+	fs.Func("H", "Alias for -header.", header)
+	fs.Func("cookie", "Repeatable cookie (name=value).", cookie)
+	fs.Func("C", "Alias for -cookie.", cookie)
+	fs.Func("param", "Repeatable query parameter (name=value); replaces the URL query.", param)
+	fs.Func("p", "Alias for -param.", param)
+	if code, stop := i.parse(fs, args, 2); stop {
+		return code
+	}
+	method, target := fs.Arg(0), fs.Arg(1)
+	if method != "GET" && method != "POST" {
+		return diagnostic(i.stderr, badInput, "method must be GET or POST")
+	}
+	if opts.timeout < 100*time.Millisecond || opts.timeout > 60*time.Second {
+		return diagnostic(i.stderr, badInput, "timeout must be between 100ms and 60s")
+	}
+	if len(opts.cookies) != 0 {
+		for name := range opts.headers {
+			if strings.EqualFold(name, "Cookie") {
+				delete(opts.headers, name)
+			}
+		}
+		cookies := make([]string, 0, len(opts.cookieOrder))
+		for _, name := range opts.cookieOrder {
+			cookies = append(cookies, name+"="+opts.cookies[name])
+		}
+		opts.headers["Cookie"] = strings.Join(cookies, "; ")
+	}
+	request := execution.HTTPRequest{Method: method, URL: target, Body: []byte(opts.body), Headers: opts.headers}
+	if len(opts.params) != 0 {
+		query := casefile.EncodeQuery(opts.params)
+		request.RawQuery = &query
+	}
+	response, err := execution.SendHTTP(i.ctx, request, opts.timeout, 1<<20)
+	switch {
+	case i.ctx.Err() != nil:
+		return diagnostic(i.stderr, interrupted, "HTTP request interrupted")
+	case errors.Is(err, execution.ErrHTTPInput):
+		return diagnostic(i.stderr, badInput, "invalid HTTP request")
+	case err != nil:
+		return diagnostic(i.stderr, operation, "HTTP request failed")
+	}
+	text := fmt.Sprintf("Target: %s\nMethod: %s\nStatus: %d\nResponse time: %.3fs\nContent size: %d bytes\n",
+		response.Origin, method, response.Status, response.Elapsed.Seconds(), len(response.Body))
+	return writeText(i.stdout, i.stderr, text, 0)
 }

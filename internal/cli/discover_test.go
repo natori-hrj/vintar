@@ -80,7 +80,8 @@ func TestDiscoverSelectionParseDiagnostic(t *testing.T) {
 			}
 			var out, errOut bytes.Buffer
 			code := Run(context.Background(), []string{"discover", "--spec", spec, "--selection", selection, "--output", output}, &out, &errOut)
-			if code != 2 || out.Len() != 0 || errOut.String() != tc.want {
+			if code != 2 || out.Len() != 0 || !bytes.HasPrefix(errOut.Bytes(), []byte("Error: input: ")) ||
+				!bytes.HasSuffix(errOut.Bytes(), []byte(tc.want[len("Error: "):])) {
 				t.Fatalf("exit = %d, stdout = %q, stderr = %q", code, &out, &errOut)
 			}
 			if _, err := os.Stat(output); !os.IsNotExist(err) {

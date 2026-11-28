@@ -13,11 +13,8 @@ import (
 
 const modulePath = "github.com/natori-hrj/vintar"
 const tomlModule = "github.com/pelletier/go-toml/v2"
-const punycodePackage = "golang.org/x/net/idna"
-const normalizationPackage = "golang.org/x/text/unicode/norm"
 const httpTransportPackage = "internal/execution/internal/httpio"
 const policyReaderPackage = "internal/execution/internal/policyfile"
-const completionHostPackage = "internal/cli/internal/completionhost"
 const yamlModule = "go.yaml.in/yaml/v3"
 
 type listedPackage struct {
@@ -72,12 +69,6 @@ func checkProductPackage(t *testing.T, pkg listedPackage) {
 	case pkg.Standard:
 		// unsafe/syscall may occur inside the Go standard library (e.g. os).
 		// Direct imports by project code are rejected below.
-	case path == punycodePackage, path == normalizationPackage,
-		path == "golang.org/x/text/secure/bidirule",
-		path == "golang.org/x/text/unicode/bidi", path == "golang.org/x/text/transform":
-	case path == "golang.org/x/text/cases", path == "golang.org/x/text/language",
-		path == "golang.org/x/text/internal", path == "golang.org/x/text/internal/tag",
-		path == "golang.org/x/text/internal/language", path == "golang.org/x/text/internal/language/compact":
 	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule):
 		for _, dep := range pkg.Imports {
 			if dep == "os/exec" || dep == "plugin" || dep == "C" || dep == "net" || strings.HasPrefix(dep, "net/http") {
@@ -96,13 +87,13 @@ func checkProductImports(t *testing.T, path string, imports []string) {
 	// Edges allowed by the foundation layering, not edges that are required.
 	allowed := map[string][]string{
 		"cmd/vintar":          {"internal/cli"},
-		"internal/cli":        {"internal/casefile", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson", completionHostPackage},
-		completionHostPackage: nil,
-		"internal/casefile":   {"internal/localfs", "internal/strictjson"},
+		"internal/cli":        {"internal/casefile", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
+		"internal/casefile":   {"internal/httpurl", "internal/localfs", "internal/strictjson"},
 		"internal/decision":   nil,
 		"internal/discovery":  {"internal/strictjson"},
-		"internal/execution":  {httpTransportPackage, policyReaderPackage, "internal/strictjson"},
-		httpTransportPackage:  nil,
+		"internal/execution":  {httpTransportPackage, policyReaderPackage, "internal/httpurl", "internal/strictjson"},
+		httpTransportPackage:  {"internal/httpurl"},
+		"internal/httpurl":    nil,
 		policyReaderPackage:   nil,
 		"internal/report":     {"internal/decision", "internal/strictjson"},
 		"internal/strictjson": nil,
@@ -119,10 +110,6 @@ func checkProductImports(t *testing.T, path string, imports []string) {
 			t.Errorf("pure offline package imports files or environment: %s imports %s", path, dep)
 		case dep == "syscall" && (path == policyReaderPackage || path == "internal/localfs"):
 			// Local file readers use platform open flags and handle metadata.
-		case dep == "os/exec" && path == completionHostPackage:
-			// Fixed, bounded shell-completion probes, unavailable to other product layers.
-		case dep == "syscall" && path == completionHostPackage:
-			// Read-only snapshot of the running process ancestry on Windows.
 		case dep == "C", dep == "unsafe", dep == "syscall", dep == "os/exec", dep == "plugin":
 			t.Errorf("unsafe direct import: %s imports %s", path, dep)
 		case dep == "net" || dep == "net/http" || dep == "crypto/tls":
@@ -138,12 +125,6 @@ func checkProductImports(t *testing.T, path string, imports []string) {
 		case dep == yamlModule || strings.HasPrefix(dep, yamlModule+"/"):
 			if path != "internal/discovery" || dep != yamlModule {
 				t.Errorf("YAML decoding must stay offline in discovery: %s imports %s", path, dep)
-			}
-		case strings.HasPrefix(dep, "golang.org/x/net/") || strings.HasPrefix(dep, "golang.org/x/text/"):
-			casefileCodec := path == "internal/casefile" && (dep == punycodePackage || dep == normalizationPackage)
-			publicHTTPCodec := path == httpTransportPackage && (dep == punycodePackage || dep == "golang.org/x/text/cases" || dep == "golang.org/x/text/language")
-			if !casefileCodec && !publicHTTPCodec {
-				t.Errorf("unapproved hostname codec: %s imports %s", path, dep)
 			}
 		case strings.HasPrefix(dep, modulePath+"/"):
 			permitted := false

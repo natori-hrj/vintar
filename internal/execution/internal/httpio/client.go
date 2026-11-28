@@ -13,13 +13,15 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
-	"unicode"
+
+	"github.com/natori-hrj/vintar/internal/httpurl"
 )
 
 const maxBodyLimit = 1 << 20
+
+var ErrInput = errors.New("invalid HTTP request")
 
 type Request struct {
 	Method, URL string
@@ -29,6 +31,7 @@ type Request struct {
 }
 
 type Response struct {
+	Origin    string
 	Status    int
 	Body      []byte
 	Truncated bool
@@ -38,16 +41,6 @@ type Response struct {
 // Send performs one GET or POST. The timeout covers the entire transfer,
 // including response body reads. A 429 response is returned without its body.
 func Send(ctx context.Context, req Request, timeout time.Duration, limit int64) (res Response, err error) {
-	return send(ctx, req, timeout, limit, false)
-}
-
-// SendPublic applies URL compatibility for the user-directed http send
-// command. Callers with already-validated request targets use Send.
-func SendPublic(ctx context.Context, req Request, timeout time.Duration, limit int64) (Response, error) {
-	return send(ctx, req, timeout, limit, true)
-}
-
-func send(ctx context.Context, req Request, timeout time.Duration, limit int64, public bool) (res Response, err error) {
 	if timeout <= 0 || timeout > 60*time.Second {
 		return res, errors.New("HTTP timeout must be in (0, 60s]")
 	}
@@ -66,49 +59,27 @@ func send(ctx context.Context, req Request, timeout time.Duration, limit int64, 
 		return res, err
 	}
 
-	target, ok := normalizePort(req.URL)
-	if !ok {
-		return res, errors.New("invalid HTTP URL")
-	}
-	out, err := http.NewRequestWithContext(ctx, req.Method, target, bytes.NewReader(req.Body))
+	target, _, err := httpurl.Parse(req.URL)
 	if err != nil {
-		return res, errors.New("invalid HTTP URL")
-	}
-	if (out.URL.Scheme != "http" && out.URL.Scheme != "https") ||
-		out.URL.Hostname() == "" || out.URL.Opaque != "" || out.URL.User != nil {
-		return res, errors.New("HTTP URL must be an absolute http or https URL without user information")
-	}
-	if public {
-		if out.URL.Port() == "0" {
-			return res, errors.New("explicit zero HTTP port is unsupported")
-		}
-		authority, rawPath := publicTargetParts(target)
-		if err := normalizePublicHost(out.URL, authority); err != nil {
-			return res, err
-		}
-		// Use the same authority for dialing and the default HTTP Host.
-		// An explicit Host supplied below still overrides the default.
-		out.Host = out.URL.Host
-		normalizePublicPath(out.URL, rawPath)
+		return res, ErrInput
 	}
 	if req.RawQuery != nil {
-		out.URL.RawQuery = *req.RawQuery
-		out.URL.ForceQuery = false
-	} else if public {
-		out.URL.RawQuery = escapePublicQuery(out.URL.RawQuery)
-	}
-	for _, c := range out.URL.RawQuery {
-		if c <= ' ' || c == 0x7f || c == '#' {
-			return res, errors.New("HTTP query must be escaped")
+		if !httpurl.ValidQuery(*req.RawQuery) {
+			return res, ErrInput
 		}
+		target.RawQuery = *req.RawQuery
+		target.ForceQuery = false
+	}
+	out, err := http.NewRequestWithContext(ctx, req.Method, target.String(), bytes.NewReader(req.Body))
+	if err != nil {
+		return res, ErrInput
 	}
 	for _, name := range slices.Sorted(maps.Keys(req.Headers)) {
 		value := req.Headers[name]
-		if strings.EqualFold(name, "Host") {
-			out.Host = value
-		} else {
-			out.Header.Set(name, value)
+		if strings.EqualFold(name, "Host") || !validHeader(name, value) {
+			return res, ErrInput
 		}
+		out.Header.Set(name, value)
 	}
 	if _, explicit := out.Header["Accept-Encoding"]; !explicit {
 		out.Header.Set("Accept-Encoding", "gzip, deflate")
@@ -125,6 +96,7 @@ func send(ctx context.Context, req Request, timeout time.Duration, limit int64, 
 		return res, safeError(ctx, "HTTP request failed")
 	}
 	defer reply.Body.Close()
+	res.Origin = target.Scheme + "://" + target.Host
 	res.Status = reply.StatusCode
 	if res.Status == http.StatusTooManyRequests {
 		res.Truncated = true
@@ -177,96 +149,17 @@ func send(ctx context.Context, req Request, timeout time.Duration, limit int64, 
 	return res, nil
 }
 
-// normalizePort rewrites only an explicit port in the authority. The path,
-// query, and fragment are left for net/url to parse as before.
-func normalizePort(raw string) (string, bool) {
-	scheme, rest, found := strings.Cut(raw, "://")
-	defaultPort := 80
-	switch {
-	case !found:
-		return raw, true
-	case strings.EqualFold(scheme, "http"):
-	case strings.EqualFold(scheme, "https"):
-		defaultPort = 443
-	default:
-		return raw, true
+func validHeader(name, value string) bool {
+	const token = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789!#$%&'*+-.^_`|~"
+	if name == "" || strings.Trim(name, token) != "" {
+		return false
 	}
-	end := strings.IndexAny(rest, "/?#")
-	if end == -1 {
-		end = len(rest)
-	}
-	authority := rest[:end]
-	// Leave disallowed user information to the existing URL validation.
-	if strings.Contains(authority, "@") {
-		return raw, true
-	}
-	var host, port string
-	if strings.HasPrefix(authority, "[") {
-		close := strings.IndexByte(authority, ']')
-		if close < 0 {
-			return raw, true
-		}
-		host = authority[:close+1]
-		port, found = strings.CutPrefix(authority[close+1:], ":")
-	} else {
-		host, port, found = strings.Cut(authority, ":")
-	}
-	if !found || port == "" {
-		return raw, true
-	}
-	if host == "" || strings.Contains(port, ":") {
-		return raw, false
-	}
-	digits, negative := strings.CutPrefix(strings.TrimSpace(port), "-")
-	if !negative {
-		digits = strings.TrimPrefix(digits, "+")
-	}
-	if digits == "" {
-		return raw, false
-	}
-	number := 0
-	afterDigit := false
-	for _, r := range digits {
-		if r == '_' && afterDigit {
-			afterDigit = false
-			continue
-		}
-		digit := decimalDigit(r)
-		if digit < 0 {
-			return raw, false
-		}
-		number = number*10 + digit
-		if number > 65535 || (negative && number != 0) {
-			return raw, false
-		}
-		afterDigit = true
-	}
-	if !afterDigit {
-		return raw, false
-	}
-	// In particular, signed zero remains an explicit port, not a
-	// request to fall back to a different destination.
-	if number != defaultPort {
-		host += ":" + strconv.Itoa(number)
-	}
-	return scheme + "://" + host + rest[end:], true
-}
-
-func decimalDigit(r rune) int {
-	// Unicode Nd ranges consist of one or more ordered sets of ten.
-	for _, block := range unicode.Digit.R16 {
-		lo, hi, stride := rune(block.Lo), rune(block.Hi), rune(block.Stride)
-		if r >= lo && r <= hi && (r-lo)%stride == 0 {
-			return int((r - lo) / stride % 10)
+	for i := range len(value) {
+		if value[i] < ' ' && value[i] != '\t' || value[i] == 0x7f {
+			return false
 		}
 	}
-	for _, block := range unicode.Digit.R32 {
-		lo, hi, stride := rune(block.Lo), rune(block.Hi), rune(block.Stride)
-		if r >= lo && r <= hi && (r-lo)%stride == 0 {
-			return int((r - lo) / stride % 10)
-		}
-	}
-	return -1
+	return true
 }
 
 // deflatePrefix retains only a bounded prefix of the compressed body, until

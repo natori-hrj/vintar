@@ -19,7 +19,8 @@ func TestParseTrustedOriginIdentity(t *testing.T) {
 		raw  string
 		want Origin
 	}{
-		{"HTTPS://EXAMPLE.Test:00443/", Origin{"https", "example.test", 443}},
+		{"HTTPS://EXAMPLE.Test:443/", Origin{"https", "example.test", 443}},
+		{"https://XN--BCHER-KVA.test", Origin{"https", "xn--bcher-kva.test", 443}},
 		{"Http://LocalHost", Origin{"http", "localhost", 80}},
 		{"http://example.test.:65535", Origin{"http", "example.test.", 65535}},
 		{"http://127.0.0.1:1/", Origin{"http", "127.0.0.1", 1}},
@@ -43,7 +44,7 @@ func TestParseTrustedOriginRejectsUnsupportedInput(t *testing.T) {
 		"http://a.test?", "http://a.test/#", "http://a.test/%2f", "http://a.test\\/",
 		"http://user@a.test", "http://user:secret@a.test", "http://a.test%2e",
 		"http://a,b.test", "http://a_b.test", "http://a..test", "http://-a.test",
-		"http://a-.test", "http://bücher.test", "http://XN--BCHER-KVA.test",
+		"http://a-.test", "http://bücher.test", "http://a.test:080",
 		"http://a.test:", "http://a.test:+80", "http://a.test:-80", "http://a.test:８０",
 		"http://a.test:0", "http://a.test:65536", "http://a.test:80:80",
 		"http://[::1", "http://[::1]]", "http://[::1]junk", "http://[::1]:",
@@ -68,7 +69,7 @@ func TestRebindApprovedPathPreservesLiteralBytes(t *testing.T) {
 		want    string
 	}{
 		{"https://Example.Test:443/", "https://example.test", "/", "https://example.test/"},
-		{"http://example.test:0080", "HTTP://EXAMPLE.TEST/", "/a//b", "http://example.test/a//b"},
+		{"http://example.test:80", "HTTP://EXAMPLE.TEST/", "/a//b", "http://example.test/a//b"},
 		{"https://example.test:8443", "https://example.test:8443/", "/a%2fb/%7E%20%3F%23",
 			"https://example.test:8443/a%2fb/%7E%20%3F%23"},
 		{"http://[2001:0DB8::1]:8080", "http://[2001:0db8::1]:8080", "/docs/v1.0;view",

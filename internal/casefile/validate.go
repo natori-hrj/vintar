@@ -124,7 +124,7 @@ func validate(root map[string]any) (Case, error) {
 		v.require(false, "invalid expected verdict")
 	}
 	c.Request = v.request(c.Version, request)
-	path := v.checkTarget(c.Version, c.Request)
+	path := v.checkTarget(c.Request)
 	var baseline string
 	if c.Request.Method == GET {
 		c.Injection.Query, baseline = v.queryInjection(c.Version, root["injection"], c.Request.Params)
@@ -142,7 +142,7 @@ func validate(root map[string]any) (Case, error) {
 	}
 	if c.Version == Version2 {
 		c.Approval = v.approval(root["approval"], c.Request)
-		v.require(path == c.Approval.Path && bytePreservedPath(path), "request path differs from reviewed literal path")
+		v.require(path != "" && path == c.Approval.Path, "request path differs from reviewed literal path")
 	}
 	var budget int64
 	c.Probes, budget = v.probes(c.Version, c.Check, root["probes"])
@@ -183,8 +183,8 @@ func (v *validator) request(version Version, raw any) Request {
 			v.require(false, "unsupported case method")
 		}
 	}
-	r.URL = v.endpointText(m["url"])
-	r.AllowedOrigin = v.endpointText(m["allowed_origin"])
+	r.URL = v.text(m["url"], 1, 2048, false)
+	r.AllowedOrigin = v.text(m["allowed_origin"], 1, 2048, false)
 	if r.Method == GET {
 		r.Params = v.queryPairs(version, m["params"])
 	} else if r.Method == POST {

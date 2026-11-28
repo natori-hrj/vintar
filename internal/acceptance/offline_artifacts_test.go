@@ -64,7 +64,7 @@ func checkReviewDraftCLI(t *testing.T, root, binary string) {
 	writeOfflineFixture(t, cwd, "answers.json", []byte(strings.Replace(answer, "%s", `"\ud800"`, 1)))
 	surrogate := runProduct(t, binary, cwd, args...)
 	if surrogate.code != 2 || surrogate.stdout != "" ||
-		surrogate.stderr != "Error: Cannot read review answers. Supply a bounded UTF-8 JSON file with unique keys.\n" ||
+		!strings.HasPrefix(surrogate.stderr, "Error: input: Cannot read review answers.") ||
 		!bytes.Equal(readFixture(t, cwd, "review.json"), report) {
 		t.Fatalf("invalid Unicode was accepted or changed the artifact: %+v", surrogate)
 	}
@@ -74,7 +74,7 @@ func checkReviewDraftCLI(t *testing.T, root, binary string) {
 	_, guidance, _ := strings.Cut(rejected.Stderr, ": baseline")
 	// The released diagnostic includes the input ID and parameter name.
 	// Compare the error meaning and remediation without requiring that echo.
-	if got.code != rejected.Code || got.stdout != "" || got.stderr != "Error: Baseline"+guidance ||
+	if got.code != rejected.Code || got.stdout != "" || got.stderr != "Error: input: Baseline"+guidance ||
 		!bytes.Equal(readFixture(t, cwd, "review.json"), report) {
 		t.Fatalf("null review input did not fail without changing the artifact: %+v", got)
 	}
@@ -159,7 +159,8 @@ func checkPostInventoryCLI(t *testing.T, root, binary string) {
 			writeOfflineFixture(t, cwd, "openapi.json", []byte(tc.spec))
 			expected := offlineGolden(t, root, "inventory-post-json/"+tc.name)
 			got := runProduct(t, binary, cwd, "inventory-post-json", "--spec", "openapi.json", "--output", "inventory.json")
-			if got.code != expected.Code || got.stdout != expected.Text || got.stderr != expected.Stderr {
+			if got.code != expected.Code || got.stdout != expected.Text ||
+				(got.code == 0 && got.stderr != "") || (got.code != 0 && !strings.HasPrefix(got.stderr, "Error: input: ")) {
 				t.Fatalf("inventory: %+v", got)
 			}
 			path := filepath.Join(cwd, "inventory.json")
@@ -224,18 +225,18 @@ func checkPostReviewCLI(t *testing.T, root, binary string) {
 	if err := publishedSchemas(t, root)[reviewV2].Validate(decodeSchemaJSON(t, "generated review", report)); err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct{ name, from, to string }{
-		{"digest-mismatch", "8b672bf71f217f9211c2b86ac9a0ca4049ebbac956e13ffd2af8200cf5e953b2", strings.Repeat("0", 64)},
-		{"operation-unconfirmed", `"operation_approved":true`, `"operation_approved":false`},
-		{"side-effect-unconfirmed", `"no_side_effect","confirmed":true`, `"no_side_effect","confirmed":false`},
-		{"environment-unconfirmed", `"isolated_test","confirmed":true`, `"isolated_test","confirmed":false`},
-		{"wildcard-pointer", "/orders/0/sku", "/orders/*/sku"},
+	for _, tc := range []struct{ name, from, to, diagnostic string }{
+		{"digest-mismatch", "8b672bf71f217f9211c2b86ac9a0ca4049ebbac956e13ffd2af8200cf5e953b2", strings.Repeat("0", 64), "digest does not match"},
+		{"operation-unconfirmed", `"operation_approved":true`, `"operation_approved":false`, "operation_approved must be JSON true"},
+		{"side-effect-unconfirmed", `"no_side_effect","confirmed":true`, `"no_side_effect","confirmed":false`, "side_effect.confirmed must be JSON true"},
+		{"environment-unconfirmed", `"isolated_test","confirmed":true`, `"isolated_test","confirmed":false`, "environment.confirmed must be JSON true"},
+		{"wildcard-pointer", "/orders/0/sku", "/orders/*/sku", "invalid array selection"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			writeOfflineFixture(t, cwd, "answers.json", []byte(strings.Replace(answers, tc.from, tc.to, 1)))
 			got := runProduct(t, binary, cwd, args...)
-			rejected := offlineGolden(t, root, "review-post-json/"+tc.name)
-			if got.code != rejected.Code || got.stdout != "" || got.stderr != rejected.Stderr ||
+			if got.code != 2 || got.stdout != "" || !strings.HasPrefix(got.stderr, "Error: input: ") ||
+				!strings.Contains(got.stderr, tc.diagnostic) || strings.Contains(got.stderr, sentinel) ||
 				!bytes.Equal(readFixture(t, cwd, "review.json"), report) {
 				t.Fatalf("invalid review did not preserve the artifact: %+v", got)
 			}

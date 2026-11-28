@@ -3,92 +3,127 @@ package cli
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
-	"os"
-	"regexp"
+	"strings"
 )
 
 const version = "Vintar v0.7.0"
 
-// Exact spellings whose Python 3.13 str.upper() result is GET or POST.
-// The POST suffix includes long s and both ligatures that uppercase to ST.
-var httpSendMethod = regexp.MustCompile(`\A(?:[Gg][Ee][Tt]|[Pp][Oo](?:[Ss\x{017F}][Tt]|[\x{FB05}\x{FB06}]))\z`)
+type failure string
 
-// Run invokes the CLI. Diagnostics never include raw arguments or lower-level
-// errors, since both may contain sensitive values.
+const (
+	badUsage    failure = "usage"
+	badInput    failure = "input"
+	unavailable failure = "unavailable"
+	operation   failure = "operation"
+	interrupted failure = "interrupted"
+)
+
+type command struct {
+	name, summary, operands string
+	run                     func(invocation, []string) int
+}
+
+func commands() []command {
+	return []command{
+		{"version", "Show the current version.", "", runVersion},
+		{"discover", "Inventory a local OpenAPI specification.", "", runOffline},
+		{"inventory-post-json", "Inventory POST JSON request bodies offline.", "", runOffline},
+		{"review-draft", "Review a discovery draft offline.", "", runOffline},
+		{"review-post-json", "Review a POST JSON candidate offline.", "", runOffline},
+		{"http", "Inspect one HTTP response.", "send", runHTTP},
+		{"completion", "Write a shell completion script to stdout.", "SHELL", runCompletion},
+	}
+}
+
+type invocation struct {
+	ctx            context.Context
+	stdout, stderr io.Writer
+	command        command
+}
+
+// Run invokes the CLI. Parser and transport errors may contain sensitive
+// values; only fixed, product-owned diagnostics are written to stderr.
 func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if ctx.Err() != nil {
-		return diagnostic(stderr, 130, "interrupted")
+		return diagnostic(stderr, interrupted, "command interrupted")
 	}
-	if mode := os.Getenv("_VINTAR_COMPLETE"); mode != "" {
-		return runCompletionProtocol(mode, args, stdout, stderr)
+	if len(args) == 0 {
+		return diagnostic(stderr, badUsage, "missing command; see vintar --help")
 	}
-	cmd, path := completionRoot(), rootCommand.name
-	for {
-		if ctx.Err() != nil {
-			return diagnostic(stderr, 130, "interrupted")
+	if len(args) == 1 && isHelp(args[0]) {
+		var help strings.Builder
+		fmt.Fprint(&help, "Usage: vintar COMMAND [OPTIONS]\n\nCommands:\n")
+		for _, cmd := range commands() {
+			fmt.Fprintf(&help, "  %-22s %s\n", cmd.name, cmd.summary)
 		}
-
-		parsed, err := cmd.parse(args)
-		if ctx.Err() != nil {
-			return diagnostic(stderr, 130, "interrupted")
+		return writeText(stdout, stderr, help.String(), 0)
+	}
+	for _, cmd := range commands() {
+		if cmd.name == args[0] {
+			return cmd.run(invocation{ctx, stdout, stderr, cmd}, args[1:])
 		}
-		if err != nil {
-			return diagnostic(stderr, 2, err.Error())
-		}
-		switch parsed.eager {
-		case "help":
-			return writeText(stdout, stderr, cmd.help(path), 0)
-		case "show-completion", "install-completion":
-			return runCompletion(ctx, parsed.eager, parsed.value(parsed.eager), stdout, stderr)
-		}
-
-		if len(cmd.children) == 0 {
-			return runCommand(ctx, path, parsed, stdout, stderr)
-		}
-		if len(parsed.remaining) == 0 {
-			if len(args) == 0 && cmd.helpOnEmpty {
-				return writeText(stdout, stderr, cmd.help(path), 2)
-			}
-			return diagnostic(stderr, 2, "Missing command")
-		}
-		child := cmd.child(parsed.remaining[0])
-		if child == nil {
-			return diagnostic(stderr, 2, "Unknown command")
-		}
-		cmd, path, args = child, path+" "+child.name, parsed.remaining[1:]
+	}
+	switch args[0] {
+	case "verify", "sqli", "materialize-case", "materialize-post-json-case":
+		return diagnostic(stderr, unavailable, "command is not available in this build")
+	default:
+		return diagnostic(stderr, badUsage, "unknown command or option; see vintar --help")
 	}
 }
 
-func runCommand(ctx context.Context, path string, args arguments, stdout, stderr io.Writer) int {
-	switch path {
-	case "vintar version":
-		return writeText(stdout, stderr, version+"\n", 0)
-	case "vintar verify":
-		if !args.has("authorized") {
-			return diagnostic(stderr, 2, "explicit testing authorization is required.")
-		}
-	case "vintar sqli verify":
-		if !args.has("authorized") {
-			return diagnostic(stderr, 2, "explicit authorization is required.")
-		}
-	case "vintar discover", "vintar inventory-post-json", "vintar review-draft", "vintar review-post-json":
-		return runOffline(ctx, path, args, stdout, stderr)
-	case "vintar http send":
-		return runHTTPSend(ctx, args, stdout, stderr)
-	}
-	return diagnostic(stderr, 2, path+" is not available")
+func isHelp(arg string) bool { return arg == "--help" || arg == "-h" || arg == "-help" }
+
+func (i invocation) flags() *flag.FlagSet {
+	fs := flag.NewFlagSet("vintar "+i.command.name, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	return fs
 }
 
-func diagnostic(w io.Writer, code int, message string) int {
-	fmt.Fprintln(w, "Error:", message)
-	return code
+// parse reports whether handling stopped at help, cancellation or bad usage.
+func (i invocation) parse(fs *flag.FlagSet, args []string, operands int) (int, bool) {
+	err := fs.Parse(args)
+	if i.ctx.Err() != nil {
+		return diagnostic(i.stderr, interrupted, "command interrupted"), true
+	}
+	if errors.Is(err, flag.ErrHelp) {
+		var help strings.Builder
+		fmt.Fprintf(&help, "Usage: %s [OPTIONS]", fs.Name())
+		if i.command.operands != "" {
+			fmt.Fprintf(&help, " %s", i.command.operands)
+		}
+		fmt.Fprintf(&help, "\n\n%s\n\nOptions:\n  -h, --help\n", i.command.summary)
+		fs.SetOutput(&help)
+		fs.PrintDefaults()
+		return writeText(i.stdout, i.stderr, help.String(), 0), true
+	}
+	if err != nil || fs.NArg() != operands {
+		return diagnostic(i.stderr, badUsage, "invalid arguments; see the command's --help"), true
+	}
+	return 0, false
+}
+
+func runVersion(i invocation, args []string) int {
+	if code, stop := i.parse(i.flags(), args, 0); stop {
+		return code
+	}
+	return writeText(i.stdout, i.stderr, version+"\n", 0)
+}
+
+func diagnostic(w io.Writer, category failure, message string) int {
+	fmt.Fprintf(w, "Error: %s: %s\n", category, message)
+	if category == interrupted {
+		return 130
+	}
+	return 2
 }
 
 func writeText(stdout, stderr io.Writer, text string, code int) int {
 	if n, err := io.WriteString(stdout, text); err != nil || n != len(text) {
-		return diagnostic(stderr, 2, "could not write stdout")
+		return diagnostic(stderr, operation, "could not write stdout")
 	}
 	return code
 }

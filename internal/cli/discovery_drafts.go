@@ -20,7 +20,7 @@ func runDiscoveryDrafts(ctx context.Context, root *os.Root, directory, source st
 				name := "case-" + strings.TrimPrefix(input.ID, "input-") + ".draft.toml"
 				draft := discovery.EncodeDraft(source, operation, input)
 				if len(draft) > maxDraftBytes {
-					return diagnostic(stderr, 2, "Draft exceeds 64 KiB. Shorten the declarations and retry.")
+					return diagnostic(stderr, badInput, "Draft exceeds 64 KiB. Shorten the declarations and retry.")
 				}
 				drafts = append(drafts, localfs.Artifact{Name: name, Data: draft})
 			}
@@ -28,7 +28,7 @@ func runDiscoveryDrafts(ctx context.Context, root *os.Root, directory, source st
 	}
 	slices.SortFunc(drafts, func(a, b localfs.Artifact) int { return strings.Compare(a.Name, b.Name) })
 	if err := localfs.Publish(ctx, root, directory, drafts); err != nil {
-		return offlineFailure(ctx, stderr, "Cannot publish review drafts. Use a workspace-relative directory without existing draft files.")
+		return offlineFailure(ctx, stderr, operation, "Cannot publish review drafts. Use a workspace-relative directory without existing draft files.")
 	}
 	names := make([]string, len(drafts))
 	for i, draft := range drafts {

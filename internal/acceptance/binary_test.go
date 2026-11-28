@@ -3,7 +3,6 @@ package acceptance
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -139,11 +138,11 @@ func TestProductBinary(t *testing.T) {
 		defer server.Close()
 		cwd := t.TempDir()
 		host := strings.TrimPrefix(server.URL, "http://")
-		bad := runProduct(t, binary, cwd, "http", "send", "GET", server.URL, "-H", ":")
-		if bad.code != 1 || bad.stderr != "" || len(received) != 0 {
+		bad := runProduct(t, binary, cwd, "http", "send", "-H", ":", "GET", server.URL)
+		if bad.code != 2 || bad.stdout != "" || !strings.Contains(bad.stderr, "usage:") || len(received) != 0 {
 			t.Fatalf("invalid header exit = %d, requests = %d, stderr = %q", bad.code, len(received), bad.stderr)
 		}
-		got := runProduct(t, binary, cwd, "http", "send", "GET", server.URL+"/a%2Fb?ignored=1", "-p", "x=one two+")
+		got := runProduct(t, binary, cwd, "http", "send", "-p", "x=one two+", "GET", server.URL+"/a%2Fb?ignored=1")
 		if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "Status: 302\n") {
 			t.Fatalf("unexpected HTTP output: %+v", got)
 		}
@@ -153,33 +152,24 @@ func TestProductBinary(t *testing.T) {
 		if len(received) != 1 || <-received != (observation{"GET /a%2Fb?x=one%20two%2B", host}) {
 			t.Fatal("expected precisely one request with the approved bytes")
 		}
-		for _, tc := range []struct{ suffix, target string }{
-			{"/a/./b/../c?x=a b&y=é&z=+", "/a/c?x=a%20b&y=%C3%A9&z=+"},
-			{"/a//b/../c", "/a//c"},
-			{"/a/%2e/%2E%2E/c?x=%2f&x=", "/a/%2e/%2E%2E/c?x=%2f&x="},
-			{"/a/%2e/b c", "/a/%2e/b%20c"},
-			{"/a/%2e/b%20c", "/a/%2e/b%20c"},
-			{"/a/%2f/é b", "/a/%2f/%C3%A9%20b"},
-			{"/a/..?", "/?"},
+		for _, extra := range [][]string{
+			{"GET", server.URL + "/a/../b"},
+			{"GET", server.URL + "/a/%2e/b"},
+			{"GET", server.URL + "/?q={draft}"},
+			{"GET", server.URL + "/#private-marker"},
+			{"GET", strings.Replace(server.URL, "127.0.0.1", "127．0．0．1", 1) + "/private-marker"},
+			{"-H", "Host: private-marker.invalid", "GET", server.URL},
 		} {
-			got := runProduct(t, binary, cwd, "http", "send", "GET", server.URL+tc.suffix)
-			if got.code != 0 || got.stderr != "" || len(received) != 1 || <-received != (observation{"GET " + tc.target, host}) {
-				t.Fatalf("%q did not send exactly one request with target %q: %+v", tc.suffix, tc.target, got)
+			got := runProduct(t, binary, cwd, append([]string{"http", "send"}, extra...)...)
+			if got.code != 2 || got.stdout != "" || !strings.Contains(got.stderr, "input:") ||
+				strings.Contains(got.stderr, "private-marker") || len(received) != 0 {
+				t.Fatalf("unsafe target or override was not safely refused: %+v, requests=%d", got, len(received))
 			}
 		}
-		wideDigits := strings.Replace(server.URL, "127.0.0.1", "１２７.0.0.1", 1)
-		got = runProduct(t, binary, cwd, "http", "send", "GET", wideDigits+"/fixed")
-		if got.code != 1 || len(received) != 0 || strings.Contains(got.stdout+got.stderr, "１２７") {
-			t.Fatalf("width alias was not safely refused: %+v, requests = %d", got, len(received))
-		}
-		wideSeparators := strings.Replace(server.URL, "127.0.0.1", "127．0．0．1", 1)
-		got = runProduct(t, binary, cwd, "http", "send", "GET", wideSeparators+"/fixed")
-		if got.code != 0 || len(received) != 1 || <-received != (observation{"GET /fixed", host}) {
-			t.Fatalf("recognized label separators did not preserve the target: %+v", got)
-		}
-		got = runProduct(t, binary, cwd, "http", "send", "GET", wideSeparators+"/fixed", "-H", "Host: fixture.invalid")
-		if got.code != 0 || len(received) != 1 || <-received != (observation{"GET /fixed", "fixture.invalid"}) {
-			t.Fatalf("explicit Host override was not preserved: %+v", got)
+		escaped := runProduct(t, binary, cwd, "http", "send", "GET", server.URL+"/?q=%7Bdraft%7D")
+		if escaped.code != 0 || escaped.stderr != "" || len(received) != 1 ||
+			<-received != (observation{"GET /?q=%7Bdraft%7D", host}) {
+			t.Fatalf("valid escaped query was not preserved: %+v", escaped)
 		}
 	})
 
@@ -190,13 +180,12 @@ func TestProductBinary(t *testing.T) {
 		words []string
 	}{
 		{"root-help", []string{"--help"}, 0, []string{
-			"version", "verify", "http", "sqli", "discover", "inventory-post-json",
-			"review-draft", "review-post-json", "materialize-case", "materialize-post-json-case",
-			"--show-completion", "--install-completion",
+			"version", "http", "discover", "inventory-post-json",
+			"review-draft", "review-post-json", "completion",
 		}},
-		{"root-no-args", nil, 2, []string{"version", "verify", "discover"}},
-		{"sqli-no-args", []string{"sqli"}, 2, []string{"verify"}},
-		{"verify-help", []string{"verify", "--help"}, 0, []string{"--cases", "--authorized", "--pretty"}},
+		{"http-help", []string{"http", "--help"}, 0, []string{"send"}},
+		{"send-help", []string{"http", "send", "--help"}, 0, []string{"METHOD URL", "-timeout", "-header"}},
+		{"discover-help", []string{"discover", "--help"}, 0, []string{"-spec", "-output", "-drafts-dir"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := runProduct(t, binary, t.TempDir(), tc.args...)
@@ -206,6 +195,11 @@ func TestProductBinary(t *testing.T) {
 			for _, word := range tc.words {
 				if !strings.Contains(got.stdout, word) {
 					t.Errorf("help stdout missing %q: %q", word, got.stdout)
+				}
+			}
+			for _, excluded := range []string{"verify", "sqli", "materialize", "install-completion"} {
+				if strings.Contains(got.stdout, excluded) {
+					t.Errorf("help advertised unavailable functionality: %q", got.stdout)
 				}
 			}
 		})
@@ -219,8 +213,18 @@ func TestProductBinary(t *testing.T) {
 		}
 	})
 
-	t.Run("http-method-uppercase", func(t *testing.T) {
-		testHTTPMethodUppercase(t, root, binary)
+	t.Run("manual-completion", func(t *testing.T) {
+		cwd := t.TempDir()
+		for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
+			got := runProduct(t, binary, cwd, "completion", shell)
+			if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "discover") ||
+				strings.Contains(got.stdout, "_VINTAR_COMPLETE") {
+				t.Fatalf("completion for %s: %+v", shell, got)
+			}
+		}
+		if entries, err := os.ReadDir(cwd); err != nil || len(entries) != 0 {
+			t.Fatalf("completion wrote files: %v, %v", entries, err)
+		}
 	})
 
 	for _, tc := range []struct {
@@ -228,9 +232,10 @@ func TestProductBinary(t *testing.T) {
 		args []string
 	}{
 		{"extra-arg", []string{"version", "extra"}},
+		{"root-no-args", nil},
 		{"unknown-command", []string{"not-a-command"}},
 		{"unknown-option", []string{"--not-an-option"}},
-		{"verify-missing-cases", []string{"verify"}},
+		{"missing-spec", []string{"discover", "--output=a.json"}},
 		{"http-no-args", []string{"http"}},
 		{"http-missing-url", []string{"http", "send", "GET"}},
 	} {
@@ -243,43 +248,12 @@ func TestProductBinary(t *testing.T) {
 		})
 	}
 
-	// These release captures used parsed arguments without authorization. Do not
-	// pass --authorized, real endpoints, or payloads that could change a query.
-	for _, tc := range []struct {
-		command string
-		args    []string
-	}{
-		{"verify", []string{"verify", "--cases", "unread.toml"}},
-		{"sqli-verify", []string{"sqli", "verify",
-			"--url", "http://cli-fixture.invalid/", "--allow-origin", "http://cli-fixture.invalid",
-			"--inject-param", "id", "--true-payload", "alpha", "--false-payload", "beta"}},
-	} {
-		t.Run(tc.command+"-authorization-required", func(t *testing.T) {
-			var golden struct {
-				Code   int             `json:"exit_code"`
-				Stdout json.RawMessage `json:"stdout_json"`
-				Stderr string          `json:"stderr"`
-			}
-			path := "tests/golden/cli/" + tc.command + "/authorization-required.json"
-			if err := json.Unmarshal(readFixture(t, root, path), &golden); err != nil {
-				t.Fatalf("decode %s: %v", path, err)
-			}
-			if golden.Code != 2 || string(golden.Stdout) != "null" || golden.Stderr == "" {
-				t.Fatalf("not an authorization refusal golden: %s", path)
-			}
-			got := runProduct(t, binary, t.TempDir(), tc.args...)
-			want := invocation{code: golden.Code, stderr: golden.Stderr}
-			if got != want {
-				t.Fatalf("%s: got %+v; want %+v", path, got, want)
-			}
-		})
-	}
-
-	// Exercise only offline stubs here; no test invokes an authorized route.
-	spec := filepath.Join(root, "tests", "fixtures", "discovery", "openapi30.json")
+	// Suspended and unavailable commands have no parser or dispatch route.
 	for _, args := range [][]string{
-		{"materialize-case", "--spec", spec, "--draft", "draft.json", "--answers", "answers.json", "--review", "review.json", "--config", "config.json", "--output", "out.toml"},
-		{"materialize-post-json-case", "--spec", spec, "--inventory", "inventory.json", "--answers", "answers.json", "--review", "review.json", "--config", "config.json", "--output", "out.toml"},
+		{"verify", "--help"},
+		{"sqli", "verify", "--help"},
+		{"materialize-case", "--help"},
+		{"materialize-post-json-case", "--help"},
 	} {
 		t.Run(args[0]+"-unavailable", func(t *testing.T) {
 			cwd := t.TempDir()
@@ -295,40 +269,5 @@ func TestProductBinary(t *testing.T) {
 				t.Errorf("unavailable command wrote files: %v", entries)
 			}
 		})
-	}
-}
-
-func testHTTPMethodUppercase(t *testing.T, root, binary string) {
-	t.Helper()
-	// The accepted set is exhaustive: enumerate all single-code-point
-	// str.upper() results in Unicode 15.1, then compose the ones that
-	// produce GET or POST. Both sets were checked against the v0.6.0 CLI.
-	var fixture struct {
-		Accepted []string `json:"accepted"`
-		Rejected []string `json:"rejected"`
-	}
-	data := readFixture(t, root, "internal/acceptance/testdata/http-methods-v0.6.0.json")
-	if err := json.Unmarshal(data, &fixture); err != nil {
-		t.Fatal(err)
-	}
-	if len(fixture.Accepted) != 40 || len(fixture.Rejected) == 0 {
-		t.Fatal("incomplete uppercase oracle")
-	}
-	cwd := t.TempDir()
-	for _, group := range []struct {
-		methods []string
-		stdout  string
-	}{
-		{fixture.Accepted, "Header name cannot be empty.\n"},
-		{fixture.Rejected, "Only GET and POST are supported.\n"},
-	} {
-		for _, method := range group.methods {
-			// The invalid header guarantees rejection before any send. Both
-			// diagnostics exit 1 on stdout, so assert their text too.
-			want := invocation{code: 1, stdout: group.stdout}
-			if got := runProduct(t, binary, cwd, "http", "send", method, "unused", "-H", ":"); got != want {
-				t.Errorf("method %q: got %+v; want %+v", method, got, want)
-			}
-		}
 	}
 }

@@ -15,44 +15,44 @@ import (
 	"github.com/pelletier/go-toml/v2"
 )
 
-func runDiscover(ctx context.Context, root *os.Root, args arguments, stdout, stderr io.Writer) int {
-	spec, err := readOfflineSpec(ctx, root, args.value("spec"), true)
+func runDiscover(ctx context.Context, root *os.Root, opts offlineOptions, stdout, stderr io.Writer) int {
+	spec, err := readOfflineSpec(ctx, root, opts.spec, true)
 	if err != nil {
-		return offlineFailure(ctx, stderr, "invalid OpenAPI spec. Check the local file format, declarations, references, and limits.")
+		return offlineFailure(ctx, stderr, badInput, "invalid OpenAPI spec. Check the local file format, declarations, references, and limits.")
 	}
 	inventory, err := discovery.BuildInventory(spec.Data, spec.Label)
 	if err != nil {
-		return offlineFailure(ctx, stderr, "invalid OpenAPI spec. Check the local file format, declarations, references, and limits.")
+		return offlineFailure(ctx, stderr, badInput, "invalid OpenAPI spec. Check the local file format, declarations, references, and limits.")
 	}
 	var approved []string
-	if args.has("selection") {
-		selection, err := localfs.ReadFile(ctx, root, args.value("selection"), maxOfflineSpecBytes)
+	if opts.selection != "" {
+		selection, err := localfs.ReadFile(ctx, root, opts.selection, maxOfflineSpecBytes)
 		if err != nil {
-			return offlineFailure(ctx, stderr, "Cannot read selection. Supply a bounded local TOML file.")
+			return offlineFailure(ctx, stderr, badInput, "Cannot read selection. Supply a bounded local TOML file.")
 		}
 		approved, err = parseDiscoverySelection(selection.Data)
 		if err == nil {
 			err = inventory.Select(approved)
 		}
 		if err != nil {
-			return diagnostic(stderr, 2, err.Error())
+			return offlineFailure(ctx, stderr, badInput, err.Error())
 		}
 	}
 	if ctx.Err() != nil {
-		return diagnostic(stderr, 130, "discovery was interrupted")
+		return diagnostic(stderr, interrupted, "discovery was interrupted")
 	}
-	if args.has("drafts-dir") {
-		return runDiscoveryDrafts(ctx, root, args.value("drafts-dir"), spec.Label, inventory, stdout, stderr)
+	if opts.draftsDir != "" {
+		return runDiscoveryDrafts(ctx, root, opts.draftsDir, spec.Label, inventory, stdout, stderr)
 	}
 	report, err := json.MarshalIndent(inventory, "", "  ")
 	if err == nil {
-		err = localfs.PublishFile(ctx, root, args.value("output"), append(report, '\n'))
+		err = localfs.PublishFile(ctx, root, opts.output, append(report, '\n'))
 	}
 	if ctx.Err() != nil {
-		return diagnostic(stderr, 130, "discovery was interrupted")
+		return diagnostic(stderr, interrupted, "discovery was interrupted")
 	}
 	if err != nil {
-		return offlineFailure(ctx, stderr, "Cannot publish inventory. Use a new workspace-relative output path.")
+		return offlineFailure(ctx, stderr, operation, "Cannot publish inventory. Use a new workspace-relative output path.")
 	}
 	ignored := 0
 	for _, operation := range inventory.Operations {

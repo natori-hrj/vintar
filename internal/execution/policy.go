@@ -241,8 +241,7 @@ func parsePolicyApproval(value any, identities map[string]policyIdentity) (polic
 		approval.operationDigest = policyString(item["operation_definition_sha256"])
 		approval.baselineDigest = policyString(item["baseline_body_sha256"])
 		if item["allowed_side_effect"] != "no_side_effect" ||
-			len(approval.operationDigest) != 64 || !asciiHex(approval.operationDigest) ||
-			len(approval.baselineDigest) != 64 || !asciiHex(approval.baselineDigest) {
+			!validPolicyDigest(approval.operationDigest) || !validPolicyDigest(approval.baselineDigest) {
 			return key, approval, false
 		}
 	default:
@@ -275,6 +274,10 @@ func parsePolicyApproval(value any, identities map[string]policyIdentity) (polic
 		approval.environments[name] = struct{}{}
 	}
 	return key, approval, true
+}
+
+func validPolicyDigest(s string) bool {
+	return len(s) == 64 && strings.Trim(s, "0123456789abcdef") == ""
 }
 
 func parsePolicyLimits(value any) (PolicyLimits, bool) {
