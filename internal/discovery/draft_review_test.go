@@ -21,76 +21,71 @@ func reviewFixture(t *testing.T, path string) []byte {
 	return data
 }
 
-func goldenDraft(t *testing.T) []byte {
+func testDraft(t *testing.T, spec []byte, source string) (*Document, []byte) {
 	t.Helper()
-	var golden struct {
-		Drafts map[string]string `json:"draft_files"`
-	}
-	if err := json.Unmarshal(reviewFixture(t, "golden/cli/discover/drafts.json"), &golden); err != nil {
+	d, err := ParseDocument(t.Context(), spec, source)
+	if err != nil {
 		t.Fatal(err)
 	}
-	return []byte(golden.Drafts["case-"+strings.TrimPrefix(goldenDraftInput, "input-")+".draft.toml"])
+	inv, err := d.Inventory(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := inv.Select([]string{goldenDraftInput}); err != nil {
+		t.Fatal(err)
+	}
+	bundle, err := MarshalArtifact(inv.DraftBundle())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d, bundle
 }
 
-func TestBuildDraftReviewReleasedArtifact(t *testing.T) {
+func TestReviewDraftRecordsInputProvenance(t *testing.T) {
 	const answers = `{"version":1,"expected_verdict":"not_detected","parameters":{"q":{"value":"fixture-baseline"}}}`
 	spec := reviewFixture(t, "fixtures/discovery/openapi30.json")
-	report, id, err := BuildDraftReview(spec, "openapi.json", goldenDraft(t), []byte(answers))
-	if err != nil || id != goldenDraftInput {
-		t.Fatalf("BuildDraftReview: id = %q, err = %v", id, err)
-	}
-	var golden struct {
-		Report json.RawMessage `json:"report_json"`
-	}
-	if err := json.Unmarshal(reviewFixture(t, "golden/cli/review-draft/success.json"), &golden); err != nil {
-		t.Fatal(err)
-	}
-	var compact, want bytes.Buffer
-	if err := json.Compact(&compact, golden.Report); err != nil {
-		t.Fatal(err)
-	}
-	if err := json.Indent(&want, compact.Bytes(), "", "  "); err != nil {
-		t.Fatal(err)
-	}
-	want.WriteByte('\n')
-	if !bytes.Equal(report, want.Bytes()) {
-		t.Fatalf("report:\n%s\nwant:\n%s", report, &want)
+	doc, bundle := testDraft(t, spec, "openapi.json")
+	report, err := doc.ReviewDraft(t.Context(), bundle, goldenDraftInput, []byte(answers))
+	var result draftReviewReport
+	if err != nil || json.Unmarshal(report, &result) != nil || result.InputID != goldenDraftInput ||
+		result.SchemaVersion != 2 || result.Generator != GeneratorVersion ||
+		result.SpecSHA256 != digestBytes(spec) || result.BundleSHA256 != digestBytes(bundle) ||
+		bytes.Contains(report, []byte("fixture-baseline")) {
+		t.Fatalf("unexpected review report: %q, %v", report, err)
 	}
 }
 
 func TestBuildDraftReviewRejectsInvalidInputsWithoutEcho(t *testing.T) {
 	const prefix = `{"version":1,"expected_verdict":"not_detected","parameters":`
 	spec := reviewFixture(t, "fixtures/discovery/openapi30.json")
-	draft := goldenDraft(t)
+	doc, draft := testDraft(t, spec, "openapi.json")
 	for _, tc := range []struct {
-		name, source string
-		draft        []byte
-		answers      string
-		reason       string
+		name    string
+		draft   []byte
+		answers string
+		reason  string
 	}{
-		{"malformed draft", "openapi.json", []byte(`private_marker = [`), "", "Cannot read the draft"},
-		{"stale draft source", "private_marker.json", draft, "", "stale or incompatible"},
-		{"untrusted source label", "../private_marker.json", draft, "", "outside the current working directory"},
-		{"stale input", "openapi.json", bytes.ReplaceAll(draft, []byte(goldenDraftInput), []byte("private_marker")), "", "missing or stale"},
-		{"edited draft", "openapi.json", bytes.ReplaceAll(draft, []byte(`method = "GET"`), []byte(`method = "private_marker"`)), "", "stale or incompatible"},
-		{"edited case ID", "openapi.json", bytes.ReplaceAll(draft, []byte(`id = "case-`), []byte(`id = "private_marker-`)), "", "stale or incompatible"},
-		{"edited definition", "openapi.json", bytes.ReplaceAll(draft, []byte(`/components/parameters/q`), []byte(`/components/private_marker`)), "", "stale or incompatible"},
-		{"comments change bytes", "openapi.json", append(bytes.Clone(draft), []byte("# private_marker\n")...), "", "stale or incompatible"},
-		{"duplicate JSON", "openapi.json", draft, `{"private_marker":1,"private_marker":2}`, "unique keys"},
-		{"float answer version", "openapi.json", draft, `{"version":1.0,"expected_verdict":"not_detected","parameters":{}}`, "Set version to 1"},
-		{"bad verdict", "openapi.json", draft, `{"version":1,"expected_verdict":"private_marker","parameters":{}}`, "Explicitly set expected_verdict"},
-		{"unknown query", "openapi.json", draft, prefix + `{"private_marker":{"omit":true}}}`, "Use only declared query names"},
-		{"missing decision", "openapi.json", draft, prefix + `{}}`, "missing or invalid baseline decision"},
-		{"null baseline", "openapi.json", draft, prefix + `{"q":{"value":null}}}`, "require concrete non-null values"},
-		{"non-scalar baseline", "openapi.json", draft, prefix + `{"q":{"value":["private_marker"]}}}`, "Supply a concrete scalar value"},
-		{"extra decision key", "openapi.json", draft, prefix + `{"q":{"value":"private_marker","value_sha256":"private_marker"}}}`, "invalid decision keys"},
-		{"invalid omit", "openapi.json", draft, prefix + `{"q":{"omit":false}}}`, "invalid decision keys"},
-		{"arbitrary pointer", "openapi.json", draft, prefix + `{"q":{"pointer":"/private_marker"}}}`, "not a supported explicit local baseline candidate"},
+		{"old draft", []byte(`draft_version = 1`), "", "draft bundle is stale"},
+		{"stale draft source", bytes.Replace(draft, []byte("openapi.json"), []byte("private_marker.json"), 1), "", "draft bundle is stale"},
+		{"stale input", bytes.ReplaceAll(draft, []byte(goldenDraftInput), []byte("private_marker")), "", "draft bundle is stale"},
+		{"edited draft", bytes.Replace(draft, []byte(`"method":"GET"`), []byte(`"method":"private_marker"`), 1), "", "draft bundle is stale"},
+		{"edited declared field", bytes.Replace(draft, []byte(`"required":false`), []byte(`"required":true`), 1), "", "draft bundle is stale"},
+		{"duplicate key in bundle", bytes.Replace(draft, []byte(`"schema_version":2`), []byte(`"schema_version":2,"schema_version":2`), 1), "", "draft bundle is stale"},
+		{"duplicate JSON", draft, `{"private_marker":1,"private_marker":2}`, "unique keys"},
+		{"float answer version", draft, `{"version":1.0,"expected_verdict":"not_detected","parameters":{}}`, "Set version to 1"},
+		{"bad verdict", draft, `{"version":1,"expected_verdict":"private_marker","parameters":{}}`, "Explicitly set expected_verdict"},
+		{"unknown query", draft, prefix + `{"private_marker":{"omit":true}}}`, "Use only declared query names"},
+		{"missing decision", draft, prefix + `{}}`, "missing or invalid baseline decision"},
+		{"null baseline", draft, prefix + `{"q":{"value":null}}}`, "require concrete non-null values"},
+		{"non-scalar baseline", draft, prefix + `{"q":{"value":["private_marker"]}}}`, "Supply a concrete scalar value"},
+		{"extra decision key", draft, prefix + `{"q":{"value":"private_marker","value_sha256":"private_marker"}}}`, "invalid decision keys"},
+		{"invalid omit", draft, prefix + `{"q":{"omit":false}}}`, "invalid decision keys"},
+		{"arbitrary pointer", draft, prefix + `{"q":{"pointer":"/private_marker"}}}`, "not a supported explicit local baseline candidate"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			report, id, err := BuildDraftReview(spec, tc.source, tc.draft, []byte(tc.answers))
-			if report != nil || id != "" || err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.reason)) || strings.Contains(err.Error(), "private_marker") {
-				t.Fatalf("report = %q, id = %q, err = %v", report, id, err)
+			report, err := doc.ReviewDraft(t.Context(), tc.draft, goldenDraftInput, []byte(tc.answers))
+			if report != nil || err == nil || !strings.Contains(strings.ToLower(err.Error()), strings.ToLower(tc.reason)) || strings.Contains(err.Error(), "private_marker") {
+				t.Fatalf("report = %q, err = %v", report, err)
 			}
 		})
 	}
@@ -128,9 +123,7 @@ func TestBuildDraftReviewLocalCandidateProvenance(t *testing.T) {
 			"schemas":{"Q":{"type":"string","example":"é\u007f😀<&", "examples":["é\u007f😀<&"],"default":"é\u007f😀<&","enum":["é\u007f😀<&"]}}
 		}
 	}`
-	draft := strings.Replace(string(goldenDraft(t)), `file = "openapi.json"`, `file = "`+source+`"`, 1)
-	draft = strings.Replace(draft, "[[query_parameters]]\nname = \"q\"\nrequired = false",
-		"[[query_parameters]]\nname = \"aux\"\nrequired = false\n\n[[query_parameters]]\nname = \"q\"\nrequired = true", 1)
+	doc, draft := testDraft(t, []byte(spec), source)
 	digest := fmt.Sprintf("%x", sha256.Sum256([]byte(literal)))
 	for _, tc := range []struct {
 		pointer, canonical, reason string
@@ -153,42 +146,22 @@ func TestBuildDraftReviewLocalCandidateProvenance(t *testing.T) {
 	} {
 		t.Run(tc.pointer, func(t *testing.T) {
 			answers := fmt.Sprintf(`{"version":1,"expected_verdict":"inconclusive","parameters":{"q":{"pointer":%q,"value_sha256":%q},"aux":{"omit":true}}}`, tc.pointer, digest)
-			report, id, err := BuildDraftReview([]byte(spec), source, []byte(draft), []byte(answers))
+			report, err := doc.ReviewDraft(t.Context(), draft, goldenDraftInput, []byte(answers))
 			if tc.reason != "" {
-				if report != nil || id != "" || err == nil || !strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "private_marker") {
-					t.Fatalf("report = %q, id = %q, err = %v", report, id, err)
+				if report != nil || err == nil || !strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "private_marker") {
+					t.Fatalf("report = %q, err = %v", report, err)
 				}
 				return
 			}
-			if err != nil || id != goldenDraftInput {
-				t.Fatalf("id = %q, err = %v", id, err)
+			var result draftReviewReport
+			if err != nil || json.Unmarshal(report, &result) != nil ||
+				result.InputID != goldenDraftInput || result.Source.File != source ||
+				result.Parameters["q"].Digest != digest || result.Parameters["aux"].Status != "omitted" {
+				t.Fatalf("report = %q, err = %v", report, err)
 			}
-			want := fmt.Sprintf(`{
-  "expected_verdict": "inconclusive",
-  "input_id": "%s",
-  "parameters": {
-    "aux": {
-      "status": "omitted"
-    },
-    "q": {
-      "source": {
-        "file": "archive/<\u00e9\ud83d\ude00>.json",
-        "pointer": "%s"
-      },
-      "status": "resolved",
-      "value_sha256": "%s"
-    }
-  },
-  "report_type": "discovery_draft_review",
-  "schema_version": 1,
-  "source": {
-    "file": "archive/<\u00e9\ud83d\ude00>.json",
-    "pointer": "/paths/~1a/get/parameters/0"
-  }
-}
-`, goldenDraftInput, tc.canonical, digest)
-			if string(report) != want {
-				t.Fatalf("report:\n%s\nwant:\n%s", report, want)
+			provenance, ok := result.Parameters["q"].Source.(map[string]any)
+			if !ok || provenance["file"] != source || provenance["pointer"] != tc.canonical {
+				t.Fatalf("unexpected local provenance: %v", provenance)
 			}
 		})
 	}
@@ -199,9 +172,9 @@ func TestBuildDraftReviewLocalCandidateProvenance(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			answers := `{"version":1,"expected_verdict":"vulnerable","parameters":{"q":` + tc.decision + `,"aux":{"omit":true}}}`
-			report, id, err := BuildDraftReview([]byte(spec), source, []byte(draft), []byte(answers))
-			if report != nil || id != "" || err == nil || !strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "private_marker") {
-				t.Fatalf("report = %q, id = %q, err = %v", report, id, err)
+			report, err := doc.ReviewDraft(t.Context(), draft, goldenDraftInput, []byte(answers))
+			if report != nil || err == nil || !strings.Contains(err.Error(), tc.reason) || strings.Contains(err.Error(), "private_marker") {
+				t.Fatalf("report = %q, err = %v", report, err)
 			}
 		})
 	}
@@ -209,7 +182,7 @@ func TestBuildDraftReviewLocalCandidateProvenance(t *testing.T) {
 
 func TestBuildDraftReviewCanonicalScalarDigests(t *testing.T) {
 	spec := reviewFixture(t, "fixtures/discovery/openapi30.json")
-	draft := goldenDraft(t)
+	doc, draft := testDraft(t, spec, "openapi.json")
 	for _, tc := range []struct{ input, canonical string }{
 		{`-0`, `0`},
 		{`-0.0`, `-0.0`},
@@ -221,9 +194,9 @@ func TestBuildDraftReviewCanonicalScalarDigests(t *testing.T) {
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			answers := `{"version":1,"expected_verdict":"not_detected","parameters":{"q":{"value":` + tc.input + `}}}`
-			report, _, err := BuildDraftReview(spec, "openapi.json", draft, []byte(answers))
+			report, err := doc.ReviewDraft(t.Context(), draft, goldenDraftInput, []byte(answers))
 			digest := fmt.Sprintf("%x", sha256.Sum256([]byte(tc.canonical)))
-			if err != nil || !bytes.Contains(report, []byte(`"value_sha256": "`+digest+`"`)) {
+			if err != nil || !bytes.Contains(report, []byte(`"value_sha256":"`+digest+`"`)) {
 				t.Fatalf("report = %q, want digest %s, err = %v", report, digest, err)
 			}
 		})
@@ -233,9 +206,10 @@ func TestBuildDraftReviewCanonicalScalarDigests(t *testing.T) {
 func TestBuildDraftReviewRejectsLoneSurrogateAnswer(t *testing.T) {
 	const answers = `{"version":1,"expected_verdict":"not_detected","parameters":{"q":{"value":"\ud800"}}}`
 	spec := reviewFixture(t, "fixtures/discovery/openapi30.json")
-	report, id, err := BuildDraftReview(spec, "openapi.json", goldenDraft(t), []byte(answers))
-	if report != nil || id != "" || err == nil || !strings.Contains(err.Error(), "Cannot read review answers") {
-		t.Fatalf("non-scalar JSON answer produced review metadata: %q, %q, %v", report, id, err)
+	doc, bundle := testDraft(t, spec, "openapi.json")
+	report, err := doc.ReviewDraft(t.Context(), bundle, goldenDraftInput, []byte(answers))
+	if report != nil || err == nil || !strings.Contains(err.Error(), "Cannot read review answers") {
+		t.Fatalf("non-scalar JSON answer produced review metadata: %q, %v", report, err)
 	}
 }
 
@@ -271,27 +245,26 @@ func TestBuildDraftReviewReferenceLimits(t *testing.T) {
 			spec := fmt.Sprintf(`{"openapi":"3.1.0","paths":{"/a":{"get":{"parameters":[{"$ref":"#/components/parameters/q"}]}}},
 				"components":{"parameters":{"q":{"name":"q","in":"query","schema":{"type":"string"},"examples":%s}},"examples":%s}}`, refs, targets)
 			answers := fmt.Sprintf(`{"version":1,"expected_verdict":"not_detected","parameters":{"q":{"pointer":%q}}}`, tc.selection)
-			report, _, err := BuildDraftReview([]byte(spec), "openapi.json", goldenDraft(t), []byte(answers))
+			doc, bundle := testDraft(t, []byte(spec), "openapi.json")
+			report, err := doc.ReviewDraft(t.Context(), bundle, goldenDraftInput, []byte(answers))
 			if tc.wantLimit {
 				if report != nil || err != errReviewRefLimit {
 					t.Fatalf("report = %q, err = %v", report, err)
 				}
-			} else if err != nil || !strings.Contains(string(report), fmt.Sprintf(`"pointer": "/components/examples/E%d/value"`, tc.hops)) {
+			} else if err != nil || !strings.Contains(string(report), fmt.Sprintf(`"pointer":"/components/examples/E%d/value"`, tc.hops)) {
 				t.Fatalf("report = %q, err = %v", report, err)
 			}
 		})
 	}
 }
 
-func TestBuildDraftReviewBothExportSpellings(t *testing.T) {
-	const source = "one\u2028two\u2029three.json"
+func TestReviewDraftIgnoresJSONWhitespaceButBindsExactBytes(t *testing.T) {
 	const answers = `{"version":1,"expected_verdict":"not_detected","parameters":{"q":{"omit":true}}}`
 	spec := reviewFixture(t, "fixtures/discovery/openapi30.json")
-	for _, label := range []string{source, `one\u2028two\u2029three.json`} {
-		draft := bytes.Replace(goldenDraft(t), []byte(`file = "openapi.json"`), []byte(`file = "`+label+`"`), 1)
-		report, _, err := BuildDraftReview(spec, source, draft, []byte(answers))
-		if err != nil || !bytes.Contains(report, []byte(`"file": "one\u2028two\u2029three.json"`)) {
-			t.Fatalf("report = %q, err = %v", report, err)
-		}
+	doc, bundle := testDraft(t, spec, "one\u2028two\u2029three.json")
+	bundle = append(bundle, '\n')
+	report, err := doc.ReviewDraft(t.Context(), bundle, goldenDraftInput, []byte(answers))
+	if err != nil || !bytes.Contains(report, []byte(digestBytes(bundle))) {
+		t.Fatalf("report = %q, err = %v", report, err)
 	}
 }

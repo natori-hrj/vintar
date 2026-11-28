@@ -2,37 +2,64 @@ package cli
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"os"
-	"slices"
-	"strconv"
-	"strings"
+	"path/filepath"
 
 	"github.com/natori-hrj/vintar/internal/discovery"
 	"github.com/natori-hrj/vintar/internal/localfs"
 )
 
-func runDiscoveryDrafts(ctx context.Context, root *os.Root, directory, source string, inventory discovery.Inventory, stdout, stderr io.Writer) int {
-	var drafts []localfs.Artifact
-	for _, operation := range inventory.Operations {
-		for _, input := range operation.Inputs {
-			if input.Selected {
-				name := "case-" + strings.TrimPrefix(input.ID, "input-") + ".draft.toml"
-				draft := discovery.EncodeDraft(source, operation, input)
-				if len(draft) > maxDraftBytes {
-					return diagnostic(stderr, badInput, "Draft exceeds 64 KiB. Shorten the declarations and retry.")
-				}
-				drafts = append(drafts, localfs.Artifact{Name: name, Data: draft})
-			}
-		}
+const draftBundleName = "drafts.json"
+
+func runDiscoveryDrafts(ctx context.Context, root *os.Root, directory string, inventory discovery.Inventory, selected int, stdout, stderr io.Writer) int {
+	data, err := discovery.MarshalArtifact(inventory.DraftBundle())
+	if err != nil {
+		return offlineFailure(ctx, stderr, badInput, err.Error())
 	}
-	slices.SortFunc(drafts, func(a, b localfs.Artifact) int { return strings.Compare(a.Name, b.Name) })
-	if err := localfs.Publish(ctx, root, directory, drafts); err != nil {
-		return offlineFailure(ctx, stderr, operation, "Cannot publish review drafts. Use a workspace-relative directory without existing draft files.")
+	// Let localfs validate the original directory argument before resolving
+	// any components. The entire bundle has one no-replace commit point.
+	if err := localfs.Publish(ctx, root, directory, []localfs.Artifact{{Name: draftBundleName, Data: data}}); err != nil {
+		return offlineFailure(ctx, stderr, operation, "Cannot publish draft bundle. Choose a workspace-relative directory without drafts.json.")
 	}
-	names := make([]string, len(drafts))
-	for i, draft := range drafts {
-		names[i] = strconv.Quote(draft.Name)
+	summary, _ := json.Marshal(struct {
+		ReportType    string `json:"report_type"`
+		SchemaVersion int    `json:"schema_version"`
+		File          string `json:"file"`
+		Selected      int    `json:"selected"`
+	}{"discovery_draft_summary", 2, draftBundleName, selected})
+	return writeText(stdout, stderr, string(summary)+"\n", 0)
+}
+
+func runDraftReview(ctx context.Context, root *os.Root, opts offlineOptions, stdout, stderr io.Writer) int {
+	const failed = "Cannot read the OpenAPI spec, draft bundle, or review answers."
+	doc, err := readDocument(ctx, root, opts.spec)
+	if err != nil {
+		return offlineFailure(ctx, stderr, badInput, failed)
 	}
-	return writeText(stdout, stderr, `{"drafts": [`+strings.Join(names, ", ")+`], "report_type": "discovery_draft_summary", "schema_version": 1}`+"\n", 0)
+	bundle, err := localfs.ReadFile(ctx, root, opts.artifact, discovery.MaxArtifactBytes)
+	if err != nil {
+		return offlineFailure(ctx, stderr, badInput, failed)
+	}
+	answers, err := localfs.ReadFile(ctx, root, opts.answers, discovery.MaxDocumentBytes)
+	if err != nil {
+		return offlineFailure(ctx, stderr, badInput, failed)
+	}
+	report, err := doc.ReviewDraft(ctx, bundle.Data, opts.inputID, answers.Data)
+	if err != nil {
+		return offlineFailure(ctx, stderr, badInput, err.Error())
+	}
+	if name := filepath.Base(opts.output); name == ".json" || filepath.Ext(name) != ".json" {
+		return offlineFailure(ctx, stderr, badUsage, "Review output requires a .json filename. Pass a JSON path to --output.")
+	}
+	if err := localfs.PublishFile(ctx, root, opts.output, report); err != nil {
+		return offlineFailure(ctx, stderr, operation, "Cannot publish review. Use a new workspace-relative JSON path.")
+	}
+	summary, _ := json.Marshal(struct {
+		ReportType    string `json:"report_type"`
+		SchemaVersion int    `json:"schema_version"`
+		InputID       string `json:"input_id"`
+	}{"discovery_draft_review_summary", 1, opts.inputID})
+	return writeText(stdout, stderr, string(summary)+"\n", 0)
 }

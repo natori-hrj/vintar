@@ -1,10 +1,20 @@
 package discovery
 
 import (
-	"encoding/json"
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
+
+func buildTestInventory(data []byte, source string) (Inventory, error) {
+	ctx := context.Background()
+	doc, err := ParseDocument(ctx, data, source)
+	if err != nil {
+		return Inventory{}, err
+	}
+	return doc.Inventory(ctx)
+}
 
 func TestInventoryValidatesWholeDocument(t *testing.T) {
 	for name, data := range map[string]string{
@@ -14,7 +24,7 @@ func TestInventoryValidatesWholeDocument(t *testing.T) {
 		"unused node overflow": `{"openapi":"3.0.0","paths":{},"x-note":[` + strings.Repeat("0,", 8191) + `0]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
-			if report, err := BuildInventory([]byte(data), "openapi.json"); err == nil || report.ReportType != "" {
+			if report, err := buildTestInventory([]byte(data), "openapi.json"); err == nil || report.ReportType != "" {
 				t.Fatal("invalid document produced an inventory")
 			}
 		})
@@ -27,14 +37,7 @@ func TestInventoryAcceptsFiniteDecimals(t *testing.T) {
 		"yaml": []byte("openapi: '3.0.0'\npaths: {}\nx-note: [0.5, -0.0, 1e-2]\n"),
 	} {
 		t.Run(format, func(t *testing.T) {
-			if format == "yaml" {
-				decoded, err := DecodeYAML(data)
-				if err != nil {
-					t.Fatal(err)
-				}
-				data = decoded
-			}
-			report, err := BuildInventory(data, "spec."+format)
+			report, err := buildTestInventory(data, "spec."+format)
 			if err != nil || report.ReportType == "" || len(report.Operations) != 0 {
 				t.Fatalf("valid decimals did not produce an empty inventory: %v", err)
 			}
@@ -51,7 +54,7 @@ func TestInventoryReferencedPathItemHoldsSiblings(t *testing.T) {
 			"get": {"parameters": [{"in": "query", "name": "q", "schema": {"type": "string"}}]}
 		}}}
 	}`)
-	report, err := BuildInventory(raw, "spec.json")
+	report, err := buildTestInventory(raw, "spec.json")
 	if err != nil || len(report.Operations) != 1 || len(report.Held) != 2 {
 		t.Fatalf("unexpected inventory: %+v, %v", report, err)
 	}
@@ -74,12 +77,12 @@ func TestInventoryValidatesPathItemsWithoutOperations(t *testing.T) {
 		`{"openapi":"3.1.0","paths":{"/a":{"$ref":"other.json#/paths/a"}}}`,
 		`{"openapi":"3.1.0","paths":{"/a":{"$ref":"#/paths/~1a"}}}`,
 	} {
-		if report, err := BuildInventory([]byte(raw), "spec.json"); err == nil || report.ReportType != "" {
+		if report, err := buildTestInventory([]byte(raw), "spec.json"); err == nil || report.ReportType != "" {
 			t.Fatalf("invalid path item produced an inventory: %s", raw)
 		}
 	}
 	for _, raw := range []string{`{"openapi":"3.1.0"}`, `{"openapi":"3.0.01","paths":{}}`} {
-		if report, err := BuildInventory([]byte(raw), "spec.json"); err != nil || len(report.Operations) != 0 {
+		if report, err := buildTestInventory([]byte(raw), "spec.json"); err != nil || len(report.Operations) != 0 {
 			t.Fatalf("valid empty inventory rejected: %s: %v", raw, err)
 		}
 	}
@@ -94,7 +97,7 @@ func TestInventoryHoldsReferencedBooleanParameterSchema(t *testing.T) {
 			"schemas": {"B": false}
 		}
 	}`)
-	report, err := BuildInventory(raw, "spec.json")
+	report, err := buildTestInventory(raw, "spec.json")
 	if err != nil || len(report.Operations) != 1 || len(report.Held) != 1 {
 		t.Fatalf("unexpected inventory: %+v, %v", report, err)
 	}
@@ -111,7 +114,7 @@ func TestInventoryHoldsReferencedBooleanParameterSchema(t *testing.T) {
 
 func TestInventoryBooleanSchemaHold(t *testing.T) {
 	raw := []byte(`{"openapi":"3.1.0","paths":{"/fixture":{"post":{"requestBody":{"content":{"application/json":{"schema":false}}}}}}}`)
-	report, err := BuildInventory(raw, "spec.json")
+	report, err := buildTestInventory(raw, "spec.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,23 +127,69 @@ func TestInventoryBooleanSchemaHold(t *testing.T) {
 	t.Fatal("missing released boolean-schema hold and its provenance")
 }
 
-func TestInventoryLongNamesRetainReleasedIDs(t *testing.T) {
-	first, second := strings.Repeat("&", 190000), strings.Repeat("<", 190000)
-	data := []byte(`{"openapi":"3.0.4","paths":{"/fixture":{"get":{"parameters":[` +
-		`{"in":"query","name":"` + first + `","schema":{"type":"string"}},` +
-		`{"in":"query","name":"` + second + `","schema":{"type":"string"}}]}}}}`)
-	report, err := BuildInventory(data, "spec.json")
-	if err != nil || len(report.Operations) != 1 || len(report.Operations[0].Inputs) != 2 {
-		t.Fatalf("bounded document was not inventoried: %v", err)
-	}
-	inputs := report.Operations[0].Inputs
-	want := []string{"input-e5058994c73b8fea0d03c601d41645b4", "input-9fdf1de02620fefcec67f13c899fbf51"}
-	for i, input := range inputs {
-		if input.ID != want[i] {
-			t.Fatalf("input %d ID = %s, want %s", i, input.ID, want[i])
+func TestInventoryBoundsLocalReferenceChains(t *testing.T) {
+	for _, hops := range []int{24, 25} {
+		var doc strings.Builder
+		doc.WriteString(`{"openapi":"3.1.0","paths":{"/a":{"$ref":"#/x-refs/0"}},"x-refs":[`)
+		for i := 1; i < hops; i++ {
+			fmt.Fprintf(&doc, `{"$ref":"#/x-refs/%d"},`, i)
+		}
+		doc.WriteString(`{"get":{}}]}`)
+		report, err := buildTestInventory([]byte(doc.String()), "spec.json")
+		if hops == 24 && (err != nil || len(report.Operations) != 1 ||
+			report.Operations[0].Definition.Pointer != "/x-refs/23/get") {
+			t.Fatalf("supported local reference chain: %+v, %v", report, err)
+		}
+		if hops == 25 && (err == nil || report.ReportType != "") {
+			t.Fatalf("reference budget did not reject the whole document: %+v, %v", report, err)
 		}
 	}
-	if got := identityString("<&\x7f😀\u2028"); got != `"<&\u007f\ud83d\ude00\u2028"` || !json.Valid([]byte(got)) {
-		t.Fatalf("incorrect ASCII JSON = %s", got)
+}
+
+func TestInventoryOperationRequiredSiblingBlocksSelection(t *testing.T) {
+	const doc = `{
+		"openapi":"3.1.0",
+		"paths":{"/a":{"get":{"parameters":[
+			{"$ref":"#/components/parameters/optional","required":true},
+			{"in":"query","name":"plain","schema":{"type":"string"}}
+		]}}},
+		"components":{"parameters":{"optional":{"in":"query","name":"another","schema":{"type":"string"}}}}
+	}`
+	inventory, err := buildTestInventory([]byte(doc), "spec.json")
+	if err != nil || len(inventory.Operations) != 1 {
+		t.Fatalf("inventory: %+v, %v", inventory, err)
+	}
+	op := inventory.Operations[0]
+	if op.Compatible || op.CompatibilityBlocker == nil || len(op.Inputs) != 2 ||
+		inventory.Select([]string{op.Inputs[1].ID}) == nil {
+		t.Fatalf("operation lost the required-sibling blocker: %+v", op)
+	}
+}
+
+func TestInventoryChargesRepeatedBodySchemaWork(t *testing.T) {
+	for _, count := range []int{4, 9} {
+		var doc strings.Builder
+		doc.WriteString(`{"openapi":"3.1.0","paths":{`)
+		for i := range count {
+			if i > 0 {
+				doc.WriteByte(',')
+			}
+			fmt.Fprintf(&doc, `"/x%d":{"post":{"requestBody":{"$ref":"#/components/requestBodies/B"}}}`, i)
+		}
+		doc.WriteString(`},"components":{"requestBodies":{"B":{"content":{"application/json":{"schema":{"required":[`)
+		for i := range 1024 {
+			if i > 0 {
+				doc.WriteByte(',')
+			}
+			fmt.Fprintf(&doc, `"p%d"`, i)
+		}
+		doc.WriteString(`]}}}}}}}`)
+		inventory, err := buildTestInventory([]byte(doc.String()), "spec.json")
+		if count == 4 && (err != nil || len(inventory.Operations) != count) {
+			t.Fatalf("bounded expansion was rejected: %v", err)
+		}
+		if count == 9 && (err == nil || inventory.ReportType != "") {
+			t.Fatalf("over-budget repeated expansion was accepted: %v", err)
+		}
 	}
 }

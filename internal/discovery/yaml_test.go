@@ -1,8 +1,6 @@
 package discovery
 
 import (
-	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"reflect"
@@ -34,13 +32,14 @@ Null: upper case
 # trailing comment
 `
 	const want = `{"01":"leading zero","<<":"keep","<<value":"<<","Null":"upper case","blank":"","empty":[[],{}],"folded":"null","literal":"true","punctuation":"text ! & *","quoted":"! foo","scalars":[null,true,false,-0,12,1.0,-2.3e+4,1E-9999,"null","true","Null","TRUE","False","yes","no","on","off","2026-01-02","01","0x10","0o17","1_000","+1",".5","1.","~",".inf",".nan","1:30","λ"]}`
-	got, err := DecodeYAML([]byte(data))
-	if err != nil || string(got) != want {
-		t.Fatalf("DecodeYAML() = %s, %v; want %s", got, err, want)
+	expected, parseErr := strictjson.Parse([]byte(want))
+	got, err := decodeYAMLValue([]byte(data))
+	if err != nil || parseErr != nil || !reflect.DeepEqual(got, expected) {
+		t.Fatalf("decodeYAMLValue() = %v, %v; want %v", got, err, expected)
 	}
-	got, err = DecodeYAML([]byte("---\n...\n"))
-	if err != nil || string(got) != `""` {
-		t.Fatalf("explicit empty document = %s, %v; want an empty string", got, err)
+	got, err = decodeYAMLValue([]byte("---\n...\n"))
+	if err != nil || got != "" {
+		t.Fatalf("explicit empty document = %v, %v; want an empty string", got, err)
 	}
 }
 
@@ -89,9 +88,9 @@ func TestDecodeYAMLRejectsRestrictedSyntax(t *testing.T) {
 		{"integer overflow", "x: -" + strings.Repeat("1", 4301), errYAMLNumber},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := DecodeYAML([]byte(tc.input))
+			got, err := decodeYAMLValue([]byte(tc.input))
 			if got != nil || !errors.Is(err, tc.want) {
-				t.Fatalf("DecodeYAML() = %s, %v; want nil and %v", got, err, tc.want)
+				t.Fatalf("decodeYAMLValue() = %v, %v; want nil and %v", got, err, tc.want)
 			}
 			if strings.Contains(err.Error(), "source-marker") {
 				t.Fatal("diagnostic echoed source text")
@@ -126,11 +125,11 @@ func TestDecodeYAMLBounds(t *testing.T) {
 		}, errYAMLNodes},
 	} {
 		t.Run(bound.name, func(t *testing.T) {
-			got, err := DecodeYAML([]byte(bound.make(bound.max)))
-			if err != nil || !json.Valid(got) {
-				t.Fatalf("at limit: invalid JSON or error %v", err)
+			got, err := decodeYAMLValue([]byte(bound.make(bound.max)))
+			if err != nil || got == nil {
+				t.Fatalf("at limit: invalid document or error %v", err)
 			}
-			got, err = DecodeYAML([]byte(bound.make(bound.max + 1)))
+			got, err = decodeYAMLValue([]byte(bound.make(bound.max + 1)))
 			if got != nil || !errors.Is(err, bound.err) {
 				t.Fatalf("over limit: got output = %t, error %v; want no output and %v", got != nil, err, bound.err)
 			}
@@ -138,60 +137,31 @@ func TestDecodeYAMLBounds(t *testing.T) {
 	}
 }
 
-func TestDecodeYAMLCanExpandPastJSONInputBound(t *testing.T) {
+func TestInventoryDoesNotExpandYAMLToJSON(t *testing.T) {
 	const prefix = "openapi: 3.1.0\npaths: {}\nx-note: '"
 	doc := []byte(prefix + strings.Repeat("\\", maxYAMLBytes/2) + "'\n")
-	encoded, err := DecodeYAML(doc)
-	if err != nil || len(encoded) <= maxYAMLBytes || !json.Valid(encoded) {
-		t.Fatalf("DecodeYAML() did not return expanded JSON: length %d, error %v", len(encoded), err)
-	}
-	want, jsonErr := ListOperations(encoded)
-	got, yamlErr := ListYAMLOperations(doc)
-	if want != nil || got != nil || jsonErr == nil || yamlErr != jsonErr {
-		t.Fatalf("YAML listing = %v, %v; JSON listing = %v, %v", got, yamlErr, want, jsonErr)
+	report, err := buildTestInventory(doc, "spec.yaml")
+	if err != nil || len(report.Operations) != 0 {
+		t.Fatalf("bounded source with non-inventoried scalar must not hit an intermediate JSON limit: %v", err)
 	}
 }
 
-func TestListYAMLOperations(t *testing.T) {
-	const data = `openapi: 3.1.0
-paths:
-  /z:
-    post: {}
-    get: {}
-  /a/~:
-    $ref: '#/components/pathItems/shared'
-components:
-  pathItems:
-    shared: {patch: {}}
-`
-	want := []Operation{
-		{Method: "patch", Path: "/a/~", Pointer: "/components/pathItems/shared/patch"},
-		{Method: "get", Path: "/z", Pointer: "/paths/~1z/get"},
-		{Method: "post", Path: "/z", Pointer: "/paths/~1z/post"},
-	}
-	got, err := ListYAMLOperations([]byte(data))
-	if err != nil || !reflect.DeepEqual(got, want) {
-		t.Fatalf("ListYAMLOperations() = %#v, %v; want %#v", got, err, want)
-	}
-}
-
-func TestListYAMLOperationsRejectsWithoutPartialResults(t *testing.T) {
+func TestInventoryRejectsInvalidYAMLWithoutPartialResults(t *testing.T) {
 	const prefix = "openapi: 3.1.0\npaths:\n  /a:\n    get: {}\n"
 	for _, tc := range []struct {
 		name, doc string
-		want      error
 	}{
-		{"duplicate method", prefix + "    get: {}\n", errYAMLDuplicate},
-		{"trailing document", prefix + "---\na: b\n", errYAMLMultiple},
-		{"invalid method shape", prefix + "  /z: {get: false}\n", errPathItem},
-		{"invalid OpenAPI version", "openapi: 3.1\npaths: {}\n", errVersion},
-		{"external URL", prefix + "  /z: {$ref: 'https://example.invalid/spec.yaml#/paths/~1a'}\n", errPathItemRef},
-		{"external file", prefix + "  /z: {$ref: 'other.yaml#/paths/~1a'}\n", errPathItemRef},
+		{"duplicate method", prefix + "    get: {}\n"},
+		{"trailing document", prefix + "---\na: b\n"},
+		{"invalid method shape", prefix + "  /z: {get: false}\n"},
+		{"invalid OpenAPI version", "openapi: 3.1\npaths: {}\n"},
+		{"external URL", prefix + "  /z: {$ref: 'https://example.invalid/spec.yaml#/paths/~1a'}\n"},
+		{"external file", prefix + "  /z: {$ref: 'other.yaml#/paths/~1a'}\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := ListYAMLOperations([]byte(tc.doc))
-			if got != nil || !errors.Is(err, tc.want) {
-				t.Fatalf("ListYAMLOperations() = %#v, %v; want nil and %v", got, err, tc.want)
+			got, err := buildTestInventory([]byte(tc.doc), "spec.yaml")
+			if got.ReportType != "" || err == nil {
+				t.Fatalf("invalid YAML produced an inventory: %#v, %v", got, err)
 			}
 		})
 	}
@@ -216,27 +186,19 @@ func FuzzDecodeYAML(f *testing.F) {
 		if len(data) > 8<<10 {
 			return
 		}
-		encoded, err := DecodeYAML(data)
-		again, againErr := DecodeYAML(data)
-		if !bytes.Equal(encoded, again) || (err == nil) != (againErr == nil) {
+		value, err := decodeYAMLValue(data)
+		again, againErr := decodeYAMLValue(data)
+		if !reflect.DeepEqual(value, again) || (err == nil) != (againErr == nil) {
 			t.Fatal("conversion is not deterministic")
 		}
 		if err != nil {
-			if encoded != nil || again != nil || err.Error() != againErr.Error() {
+			if value != nil || again != nil || err.Error() != againErr.Error() {
 				t.Fatal("conversion returned partial output or inconsistent error")
 			}
 			return
 		}
-		if !json.Valid(encoded) {
-			t.Fatal("conversion did not return valid JSON")
-		}
-		if _, err := strictjson.Parse(encoded); err != nil {
-			t.Fatalf("converted output violated strict JSON constraints: %v", err)
-		}
-		got, listErr := ListYAMLOperations(data)
-		want, jsonErr := ListOperations(encoded)
-		if !reflect.DeepEqual(got, want) || listErr != jsonErr || (listErr != nil && got != nil) {
-			t.Fatal("YAML and JSON listing disagree or returned a partial result")
+		if !validJSONScalars(value, maxYAMLNodes) {
+			t.Fatal("YAML produced a value outside the bounded JSON model")
 		}
 	})
 }

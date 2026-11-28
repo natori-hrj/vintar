@@ -6,8 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
-	"github.com/natori-hrj/vintar/internal/discovery"
 )
 
 func TestDiscoverRejectsUnsafeSpec(t *testing.T) {
@@ -128,12 +126,20 @@ func TestDiscoverDraftCanBeReviewedOffline(t *testing.T) {
 	if code != 0 || errOut.Len() != 0 {
 		t.Fatalf("exit = %d, stderr = %q", code, &errOut)
 	}
-	draft, err := os.ReadFile(filepath.Join("drafts", "case-24a9c3cf0c3d01709121ac0d09079903.draft.toml"))
+	if err := os.WriteFile("answers.json", []byte(answers), 0600); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	code = Run(t.Context(), []string{"review-draft", "--spec", filename, "--draft", "drafts/drafts.json",
+		"--input-id", inputID, "--answers", "answers.json", "--output", "review.json"}, &out, &errOut)
+	if code != 0 || errOut.Len() != 0 || !bytes.Contains(out.Bytes(), []byte(inputID)) {
+		t.Fatalf("review: exit=%d stdout=%q stderr=%q", code, &out, &errOut)
+	}
+	report, err := os.ReadFile("review.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	report, id, err := discovery.BuildDraftReview([]byte(spec), name, draft, []byte(answers))
-	if err != nil || id != inputID || bytes.Contains(report, []byte("private-baseline-marker")) {
-		t.Fatalf("report = %q, id = %q, err = %v", report, id, err)
+	if bytes.Contains(report, []byte("private-baseline-marker")) {
+		t.Fatalf("review disclosed a baseline value: %q", report)
 	}
 }

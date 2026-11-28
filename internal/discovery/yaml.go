@@ -33,38 +33,9 @@ var (
 	errYAMLMerge     = errors.New("YAML merge keys are unsupported. Write the entries explicitly.")
 	errYAMLDuplicate = errors.New("Duplicate YAML key. Keep one declaration.")
 	errYAMLNumber    = errors.New("YAML number is too large or outside the finite range. Use a smaller number or quote it.")
-	errYAMLEncoding  = errors.New("YAML value cannot be represented as JSON.")
 
 	yamlJSONNumber = regexp.MustCompile(`^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$`)
 )
-
-// ListYAMLOperations inventories a restricted YAML OpenAPI document with the
-// same OpenAPI validation, JSON bounds and ordering as ListOperations.
-func ListYAMLOperations(data []byte) ([]Operation, error) {
-	encoded, err := DecodeYAML(data)
-	if err != nil {
-		return nil, err
-	}
-	return ListOperations(encoded)
-}
-
-// DecodeYAML converts one restricted UTF-8 YAML document to deterministic JSON
-// without resolving references or validating OpenAPI structure. It accepts at
-// most 1 MiB of YAML, a value depth of 48 (root depth 0), and 8192 values
-// (mapping keys are not counted). On error it returns no JSON.
-func DecodeYAML(data []byte) ([]byte, error) {
-	value, err := decodeYAML(data, false)
-	if err != nil {
-		return nil, err
-	}
-	var out bytes.Buffer
-	encoder := json.NewEncoder(&out)
-	encoder.SetEscapeHTML(false)
-	if err := encoder.Encode(value); err != nil {
-		return nil, errYAMLEncoding
-	}
-	return bytes.TrimSuffix(out.Bytes(), []byte("\n")), nil
-}
 
 func decodeYAMLValue(data []byte) (any, error) {
 	return decodeYAML(data, true)

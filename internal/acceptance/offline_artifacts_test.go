@@ -2,6 +2,7 @@ package acceptance
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -39,45 +40,67 @@ func writeOfflineFixture(t *testing.T, cwd, name string, data []byte) {
 
 func checkReviewDraftCLI(t *testing.T, root, binary string) {
 	cwd := t.TempDir()
-	writeOfflineFixture(t, cwd, "openapi.json", readFixture(t, root, "tests/fixtures/discovery/openapi30.json"))
+	spec := readFixture(t, root, "tests/fixtures/discovery/openapi30.json")
+	writeOfflineFixture(t, cwd, "openapi.json", spec)
 	writeOfflineFixture(t, cwd, "selection.toml", []byte("version = 1\napproved = [\"input-24a9c3cf0c3d01709121ac0d09079903\"]\n"))
 	export := runProduct(t, binary, cwd, "discover", "--spec", "openapi.json", "--selection", "selection.toml", "--drafts-dir", "drafts")
 	if export.code != 0 {
 		t.Fatalf("draft export: %+v", export)
 	}
-	draft := "drafts/case-24a9c3cf0c3d01709121ac0d09079903.draft.toml"
-	args := []string{"review-draft", "--spec", "openapi.json", "--draft", draft, "--answers", "answers.json", "--output", "review.json"}
+	const id = "input-24a9c3cf0c3d01709121ac0d09079903"
+	const draft = "drafts/drafts.json"
+	args := []string{"review-draft", "--spec", "openapi.json", "--draft", draft, "--input-id", id,
+		"--answers", "answers.json", "--output", "review.json"}
 	const answer = `{"version":1,"expected_verdict":"not_detected","parameters":{"q":{"value":%s}}}`
 	writeOfflineFixture(t, cwd, "answers.json", []byte(strings.Replace(answer, "%s", `"fixture-baseline"`, 1)))
-	expected := offlineGolden(t, root, "review-draft/success")
-	report := requireOfflineReview(t, binary, cwd, args, expected, expected.Report)
-	if bytes.Contains(report, []byte("fixture-baseline")) {
-		t.Fatal("review disclosed the baseline value")
-	}
-	originalDraft := readFixture(t, cwd, draft)
-	writeOfflineFixture(t, cwd, draft, append(bytes.Clone(originalDraft), '\n'))
-	stale := runProduct(t, binary, cwd, args...)
-	if stale.code != 2 || stale.stdout != "" || !bytes.Equal(readFixture(t, cwd, "review.json"), report) {
-		t.Fatalf("non-current draft did not fail without changing the artifact: %+v", stale)
-	}
-	writeOfflineFixture(t, cwd, draft, originalDraft)
-	writeOfflineFixture(t, cwd, "answers.json", []byte(strings.Replace(answer, "%s", `"\ud800"`, 1)))
-	surrogate := runProduct(t, binary, cwd, args...)
-	if surrogate.code != 2 || surrogate.stdout != "" ||
-		!strings.HasPrefix(surrogate.stderr, "Error: input: Cannot read review answers.") ||
-		!bytes.Equal(readFixture(t, cwd, "review.json"), report) {
-		t.Fatalf("invalid Unicode was accepted or changed the artifact: %+v", surrogate)
-	}
-	writeOfflineFixture(t, cwd, "answers.json", []byte(strings.Replace(answer, "%s", "null", 1)))
 	got := runProduct(t, binary, cwd, args...)
-	rejected := offlineGolden(t, root, "review-draft/null-baseline")
-	_, guidance, _ := strings.Cut(rejected.Stderr, ": baseline")
-	// The released diagnostic includes the input ID and parameter name.
-	// Compare the error meaning and remediation without requiring that echo.
-	if got.code != rejected.Code || got.stdout != "" || got.stderr != "Error: input: Baseline"+guidance ||
-		!bytes.Equal(readFixture(t, cwd, "review.json"), report) {
-		t.Fatalf("null review input did not fail without changing the artifact: %+v", got)
+	if got.code != 0 || got.stderr != "" {
+		t.Fatalf("review: %+v", got)
 	}
+	original := readFixture(t, cwd, draft)
+	report := readFixture(t, cwd, "review.json")
+	var result struct {
+		SchemaVersion int    `json:"schema_version"`
+		Generator     int    `json:"generator_version"`
+		InputID       string `json:"input_id"`
+		Spec          string `json:"spec_sha256"`
+		Bundle        string `json:"draft_bundle_sha256"`
+	}
+	if err := json.Unmarshal(report, &result); err != nil || result.InputID != id ||
+		result.SchemaVersion != 2 || result.Generator != 1 ||
+		result.Spec != fmt.Sprintf("%x", sha256.Sum256(spec)) ||
+		result.Bundle != fmt.Sprintf("%x", sha256.Sum256(original)) ||
+		bytes.Contains(report, []byte("fixture-baseline")) {
+		t.Fatalf("unexpected review document: %+v, %v", result, err)
+	}
+	if repeated := runProduct(t, binary, cwd, args...); repeated.code != 2 ||
+		!bytes.Equal(readFixture(t, cwd, "review.json"), report) {
+		t.Fatalf("repeated review altered an existing artifact: %+v", repeated)
+	}
+	args[len(args)-1] = "refused.json"
+	rejected := func(message string) {
+		t.Helper()
+		got := runProduct(t, binary, cwd, args...)
+		if got.code != 2 || got.stdout != "" || !strings.Contains(got.stderr, message) ||
+			strings.Contains(got.stderr, "private-marker") {
+			t.Fatalf("invalid review not safely rejected: %+v", got)
+		}
+		if _, err := os.Lstat(filepath.Join(cwd, "refused.json")); !os.IsNotExist(err) {
+			t.Fatalf("invalid review published an artifact: %v", err)
+		}
+	}
+	writeOfflineFixture(t, cwd, "openapi.json", append(bytes.Clone(spec), '\n'))
+	rejected("Regenerate it with discover")
+	writeOfflineFixture(t, cwd, "openapi.json", spec)
+	writeOfflineFixture(t, cwd, draft, []byte(`draft_version = 1`))
+	rejected("Regenerate it with discover")
+	writeOfflineFixture(t, cwd, draft, bytes.Replace(original, []byte(`"method":"GET"`), []byte(`"method":"private-marker"`), 1))
+	rejected("Regenerate it with discover")
+	writeOfflineFixture(t, cwd, draft, original)
+	writeOfflineFixture(t, cwd, "answers.json", []byte(strings.Replace(answer, "%s", `"\ud800"`, 1)))
+	rejected("Cannot read review answers")
+	writeOfflineFixture(t, cwd, "answers.json", []byte(strings.Replace(answer, "%s", "null", 1)))
+	rejected("require concrete non-null values")
 }
 
 func requireOfflineReview(t *testing.T, binary, cwd string, args []string, golden offlineArtifactGolden, want json.RawMessage) []byte {

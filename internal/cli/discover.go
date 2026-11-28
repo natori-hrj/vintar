@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"strings"
@@ -16,13 +15,14 @@ import (
 )
 
 func runDiscover(ctx context.Context, root *os.Root, opts offlineOptions, stdout, stderr io.Writer) int {
-	spec, err := readOfflineSpec(ctx, root, opts.spec, true)
+	const invalid = "invalid OpenAPI spec. Check the local file format, declarations, references, and limits."
+	doc, err := readDocument(ctx, root, opts.spec)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, "invalid OpenAPI spec. Check the local file format, declarations, references, and limits.")
+		return offlineFailure(ctx, stderr, badInput, invalid)
 	}
-	inventory, err := discovery.BuildInventory(spec.Data, spec.Label)
+	inventory, err := doc.Inventory(ctx)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, "invalid OpenAPI spec. Check the local file format, declarations, references, and limits.")
+		return offlineFailure(ctx, stderr, badInput, invalid)
 	}
 	var approved []string
 	if opts.selection != "" {
@@ -42,16 +42,13 @@ func runDiscover(ctx context.Context, root *os.Root, opts offlineOptions, stdout
 		return diagnostic(stderr, interrupted, "discovery was interrupted")
 	}
 	if opts.draftsDir != "" {
-		return runDiscoveryDrafts(ctx, root, opts.draftsDir, spec.Label, inventory, stdout, stderr)
+		return runDiscoveryDrafts(ctx, root, opts.draftsDir, inventory, len(approved), stdout, stderr)
 	}
-	report, err := json.MarshalIndent(inventory, "", "  ")
-	if err == nil {
-		err = localfs.PublishFile(ctx, root, opts.output, append(report, '\n'))
-	}
-	if ctx.Err() != nil {
-		return diagnostic(stderr, interrupted, "discovery was interrupted")
-	}
+	report, err := discovery.MarshalArtifact(inventory)
 	if err != nil {
+		return offlineFailure(ctx, stderr, badInput, err.Error())
+	}
+	if err := localfs.PublishFile(ctx, root, opts.output, report); err != nil {
 		return offlineFailure(ctx, stderr, operation, "Cannot publish inventory. Use a new workspace-relative output path.")
 	}
 	ignored := 0
@@ -62,10 +59,23 @@ func runDiscover(ctx context.Context, root *os.Root, opts offlineOptions, stdout
 			}
 		}
 	}
-	return writeText(stdout, stderr, fmt.Sprintf(
-		"{\"held\": %d, \"ignored\": %d, \"operations\": %d, \"report_type\": \"discovery_summary\", \"schema_version\": 1, \"selected\": %d}\n",
-		len(inventory.Held), ignored, len(inventory.Operations), len(approved),
-	), 0)
+	summary, _ := json.Marshal(struct {
+		Held          int    `json:"held"`
+		Ignored       int    `json:"ignored"`
+		Operations    int    `json:"operations"`
+		ReportType    string `json:"report_type"`
+		SchemaVersion int    `json:"schema_version"`
+		Selected      int    `json:"selected"`
+	}{len(inventory.Held), ignored, len(inventory.Operations), "discovery_summary", 1, len(approved)})
+	return writeText(stdout, stderr, string(summary)+"\n", 0)
+}
+
+func readDocument(ctx context.Context, root *os.Root, path string) (*discovery.Document, error) {
+	input, err := localfs.ReadFile(ctx, root, path, discovery.MaxDocumentBytes)
+	if err != nil {
+		return nil, err
+	}
+	return discovery.ParseDocument(ctx, input.Data, input.Label)
 }
 
 func parseDiscoverySelection(value []byte) ([]string, error) {

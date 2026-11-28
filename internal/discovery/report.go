@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
@@ -9,8 +10,6 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
-
-	"github.com/natori-hrj/vintar/internal/strictjson"
 )
 
 type Source struct {
@@ -54,6 +53,8 @@ type Inventory struct {
 	Operations    []InventoryOperation `json:"operations"`
 	Held          []Held               `json:"held"`
 	SchemaVersion int                  `json:"schema_version"`
+	Generator     int                  `json:"generator_version"`
+	SpecSHA256    string               `json:"spec_sha256"`
 	ReportType    string               `json:"report_type"`
 }
 
@@ -63,48 +64,39 @@ const referenceSiblingHold = "Reference sibling is unsupported. Move it into the
 
 var errInventoryInput = errors.New("unsupported or invalid OpenAPI inventory input")
 
-// BuildInventory builds provenance and parameter metadata without constructing
-// requests or supplying any test values.
-func BuildInventory(data []byte, source string) (Inventory, error) {
-	value, err := strictjson.Parse(data)
-	if err != nil {
-		return Inventory{}, errInventoryInput
+// Inventory builds offline parameter metadata from the parsed document.
+func (d *Document) Inventory(ctx context.Context) (Inventory, error) {
+	if err := ctx.Err(); err != nil {
+		return Inventory{}, err
 	}
-	root, ok := value.(map[string]any)
-	if !ok || !validDiscoveryDocument(root) {
-		return Inventory{}, errInventoryInput
-	}
-	version, ok := root["openapi"].(string)
-	if !ok || !(strings.HasPrefix(version, "3.0.") || strings.HasPrefix(version, "3.1.")) ||
-		len(version) == 4 || strings.ContainsFunc(version[4:], func(r rune) bool { return r < '0' || r > '9' }) {
-		return Inventory{}, errInventoryInput
-	}
-	paths, mapPaths := root["paths"].(map[string]any)
-	if _, hasPaths := root["paths"]; !mapPaths && (hasPaths || strings.HasPrefix(version, "3.0.")) {
-		return Inventory{}, errInventoryInput
-	}
+	root, paths, source := d.root, d.paths, d.source
 	out := Inventory{
-		Version: version, Source: Source{File: source},
-		SchemaVersion: 1, ReportType: "discovery_inventory",
+		Version: d.version, Source: Source{File: source},
+		SchemaVersion: 2, ReportType: "discovery_inventory", Generator: GeneratorVersion, SpecSHA256: d.digest,
 		Operations: []InventoryOperation{}, Held: []Held{},
 	}
 	if _, has := root["webhooks"]; has {
 		out.Held = append(out.Held, Held{Source: Source{source, "/webhooks"}, Reason: "Webhooks are outside the inventory model. Review them separately."})
 	}
-	work := 0
-	resolver := inventoryReferences{root: root, targets: make(map[string]referenceTarget), held: &out.Held, work: &work}
+	resolver := inventoryReferences{ctx: ctx, root: root, targets: make(map[string]referenceTarget), held: &out.Held}
 	for _, path := range slices.Sorted(maps.Keys(paths)) {
+		if err := ctx.Err(); err != nil {
+			return Inventory{}, err
+		}
 		if strings.HasPrefix(path, "x-") {
 			continue
 		}
-		if !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#\\") {
+		if len(path) > maxMetadataText || !strings.HasPrefix(path, "/") || strings.HasPrefix(path, "//") || strings.ContainsAny(path, "?#\\") {
 			return Inventory{}, errInventoryInput
 		}
 		declared := Source{source, "/paths/" + escapeToken.Replace(path)}
 		startHolds := len(out.Held)
 		resolved, pathDefinition, _, err := resolver.resolve(paths[path], declared, nil)
+		if err != nil {
+			return Inventory{}, err
+		}
 		pathItem, ok := resolved.(map[string]any)
-		if err != nil || !ok {
+		if !ok {
 			return Inventory{}, errInventoryInput
 		}
 		var pathBlocker *Held
@@ -114,7 +106,7 @@ func BuildInventory(data []byte, source string) (Inventory, error) {
 				break
 			}
 		}
-		inherited, blockers, err := inventoryParameters(&resolver, pathItem, pathDefinition, version)
+		inherited, blockers, err := inventoryParameters(&resolver, pathItem, pathDefinition, d.version)
 		if err != nil {
 			return Inventory{}, err
 		}
@@ -131,7 +123,7 @@ func BuildInventory(data []byte, source string) (Inventory, error) {
 				continue
 			}
 			operation, ok := raw.(map[string]any)
-			if !ok || len(out.Operations) == 512 {
+			if !ok || len(out.Operations) == 512 || !resolver.spend(path, declared.Pointer, pathDefinition.Pointer, source, source) {
 				return Inventory{}, errInventoryInput
 			}
 			definition := Source{source, pathDefinition.Pointer + "/" + method}
@@ -139,8 +131,7 @@ func BuildInventory(data []byte, source string) (Inventory, error) {
 			if declared == pathDefinition {
 				declaration = definition
 			}
-			row := Operation{Method: method, Path: path, Pointer: definition.Pointer}
-			item, err := inventoryOperation(&out, &resolver, row, operation, inherited, blockers, declaration, definition, pathBlocker)
+			item, err := inventoryOperation(&out, &resolver, method, path, operation, inherited, blockers, declaration, definition, pathBlocker)
 			if err != nil {
 				return Inventory{}, err
 			}
@@ -168,15 +159,21 @@ func BuildInventory(data []byte, source string) (Inventory, error) {
 		}
 		return *a.Definition == *b.Definition
 	})
+	if err := ctx.Err(); err != nil {
+		return Inventory{}, err
+	}
 	return out, nil
 }
 
-func inventoryOperation(out *Inventory, refs *inventoryReferences, row Operation, operation map[string]any, inherited map[parameterKey]Input, blockers []parameterBlocker, declaration, definition Source, blocker *Held) (InventoryOperation, error) {
+func inventoryOperation(out *Inventory, refs *inventoryReferences, method, path string, operation map[string]any, inherited map[parameterKey]Input, blockers []parameterBlocker, declaration, definition Source, blocker *Held) (InventoryOperation, error) {
 	body, hasBody := operation["requestBody"]
 	params := maps.Clone(inherited)
-	override, _, err := inventoryParameters(refs, operation, definition, out.Version)
+	override, operationBlockers, err := inventoryParameters(refs, operation, definition, out.Version)
 	if err != nil {
 		return InventoryOperation{}, err
+	}
+	if blocker == nil && len(operationBlockers) != 0 {
+		blocker = &operationBlockers[0].held
 	}
 	if blocker == nil {
 		for _, entry := range blockers {
@@ -189,28 +186,35 @@ func inventoryOperation(out *Inventory, refs *inventoryReferences, row Operation
 	for key, input := range override {
 		params[key] = input
 	}
-	*refs.work += len(params)
-	if *refs.work > 8192 {
+	if !refs.chargeWork(len(params)) {
 		return InventoryOperation{}, errInventoryInput
 	}
-	method := strings.ToUpper(row.Method)
+	publicMethod := strings.ToUpper(method)
 	item := InventoryOperation{
-		Method: method, Path: row.Path, Source: declaration, Definition: definition,
-		ID: shortID("op-", method+" "+row.Path), Inputs: []Input{},
+		Method: publicMethod, Path: path, Source: declaration, Definition: definition,
+		ID: shortID("op-", publicMethod+" "+path), Inputs: []Input{},
 		CompatibilityBlocker: blocker,
 	}
 	if blocker != nil {
+		if !refs.spendHold(blocker.Source, blocker.Definition, blocker.Reason) {
+			return InventoryOperation{}, errInventoryInput
+		}
 		item.CompatibilityStatus = "unverified"
 	}
-	if row.Method != "get" {
-		out.Held = append(out.Held, Held{Source: definition, Reason: "Method is outside the v1 GET model. Review it separately."})
+	if method != "get" && !refs.addHold(definition, nil, "Method is outside the v1 GET model. Review it separately.") {
+		return InventoryOperation{}, errInventoryInput
 	}
 	if _, has := operation["callbacks"]; has {
-		out.Held = append(out.Held, Held{Source: Source{definition.File, row.Pointer + "/callbacks"}, Reason: "Callbacks are outside the inventory model. Review them separately."})
+		if !refs.addHold(Source{definition.File, definition.Pointer + "/callbacks"}, nil, "Callbacks are outside the inventory model. Review them separately.") {
+			return InventoryOperation{}, errInventoryInput
+		}
 	}
 	anyCompatible, allRequiredCompatible := false, true
 	for key, input := range params {
-		input.Compatible = row.Method == "get" && !hasBody && blocker == nil && input.Compatible
+		if !refs.spendInput(input) {
+			return InventoryOperation{}, errInventoryInput
+		}
+		input.Compatible = method == "get" && !hasBody && blocker == nil && input.Compatible
 		input.ID = shortID("input-", "["+identityString(item.ID)+", "+identityString(key.location)+", "+identityString(key.name)+"]")
 		item.Inputs = append(item.Inputs, input)
 		anyCompatible = anyCompatible || input.Compatible
@@ -218,7 +222,7 @@ func inventoryOperation(out *Inventory, refs *inventoryReferences, row Operation
 	}
 	if hasBody {
 		inventoryBody := bodyInventory{refs: refs, operationID: item.ID, version: out.Version}
-		fields, err := inventoryBody.inputs(body, Source{definition.File, row.Pointer + "/requestBody"})
+		fields, err := inventoryBody.inputs(body, Source{definition.File, definition.Pointer + "/requestBody"})
 		if err != nil {
 			return InventoryOperation{}, err
 		}
@@ -249,21 +253,23 @@ func inventoryParameters(refs *inventoryReferences, object map[string]any, sourc
 		return result, nil, nil
 	}
 	values, ok := value.([]any)
-	if !ok || len(values) > 8192-*refs.work {
+	if !ok || !refs.chargeWork(len(values)) {
 		return nil, nil, errInventoryInput
 	}
-	*refs.work += len(values)
 	for i, value := range values {
 		declared := Source{source.File, fmt.Sprintf("%s/parameters/%d", source.Pointer, i)}
 		startHolds := len(*refs.held)
 		resolved, definition, trail, err := refs.resolve(value, declared, nil)
+		if err != nil {
+			return nil, nil, err
+		}
 		parameter, ok := resolved.(map[string]any)
-		if err != nil || !ok {
+		if !ok {
 			return nil, nil, errInventoryInput
 		}
 		location, locationOK := parameter["in"].(string)
 		name, nameOK := parameter["name"].(string)
-		if !locationOK || !nameOK || location == "" || name == "" {
+		if !locationOK || !nameOK || location == "" || name == "" || len(name) > maxMetadataText || len(location) > maxMetadataText {
 			return nil, nil, errInventoryInput
 		}
 		key := parameterKey{location, name}
@@ -292,9 +298,13 @@ func inventoryParameters(refs *inventoryReferences, object map[string]any, sourc
 			item.Compatible = len(*refs.held) == startHolds && scalarQuery(schema, parameter, location)
 			switch {
 			case !slices.Contains([]string{"path", "query", "header", "cookie"}, location):
-				*refs.held = append(*refs.held, Held{Source: Source{source.File, definition.Pointer + "/in"}, Reason: "Unknown parameter location. Use path, query, header, or cookie."})
+				if !refs.addHold(Source{source.File, definition.Pointer + "/in"}, nil, "Unknown parameter location. Use path, query, header, or cookie.") {
+					return nil, nil, errInventoryInput
+				}
 			case !item.Compatible && schema != nil:
-				*refs.held = append(*refs.held, Held{Source: declared, Reason: scalarQueryHold})
+				if !refs.addHold(declared, nil, scalarQueryHold) {
+					return nil, nil, errInventoryInput
+				}
 			}
 			for _, held := range (*refs.held)[startHolds:] {
 				if required || strings.HasSuffix(held.Source.Pointer, "/required") {

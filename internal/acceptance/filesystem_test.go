@@ -26,7 +26,7 @@ func checkAliasedWorkspace(t *testing.T, root, binary string) {
 	var firstDraft, firstReview []byte
 	for i, workspace := range []string{physical, alias} {
 		directory := filepath.Base(workspace)
-		draft := directory + "/case-24a9c3cf0c3d01709121ac0d09079903.draft.toml"
+		draft := directory + "/drafts.json"
 		output := directory + "/review.json"
 		export := runProduct(t, binary, workspace, "discover", "--spec", "./openapi.json",
 			"--selection", "selection.toml", "--drafts-dir", directory)
@@ -34,7 +34,8 @@ func checkAliasedWorkspace(t *testing.T, root, binary string) {
 			t.Fatalf("draft export: %+v", export)
 		}
 		review := runProduct(t, binary, workspace, "review-draft", "--spec", "openapi.json",
-			"--draft", draft, "--answers", "answers.json", "--output", output)
+			"--draft", draft, "--input-id", "input-24a9c3cf0c3d01709121ac0d09079903",
+			"--answers", "answers.json", "--output", output)
 		if review.code != 0 || review.stderr != "" {
 			t.Fatalf("draft review: %+v", review)
 		}

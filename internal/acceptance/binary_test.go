@@ -121,6 +121,7 @@ func TestProductBinary(t *testing.T) {
 	t.Logf("product binary: %s (%s/%s, test toolchain %s)", binary, runtime.GOOS, runtime.GOARCH, runtime.Version())
 
 	t.Run("discover-offline", func(t *testing.T) { checkProductDiscovery(t, root, binary) })
+	t.Run("discover-limits", func(t *testing.T) { checkDiscoveryLimits(t, binary) })
 	t.Run("review-draft-offline", func(t *testing.T) { checkReviewDraftCLI(t, root, binary) })
 	t.Run("inventory-post-json-offline", func(t *testing.T) { checkPostInventoryCLI(t, root, binary) })
 	t.Run("review-post-json-offline", func(t *testing.T) { checkPostReviewCLI(t, root, binary) })

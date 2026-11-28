@@ -2,12 +2,13 @@ package discovery
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/url"
-	"path"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,11 +16,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/natori-hrj/vintar/internal/strictjson"
-	"github.com/pelletier/go-toml/v2"
 )
 
 var (
-	errDraftStale       = errors.New("Draft is stale or incompatible. Rerun discovery and re-confirm the input.")
 	errReviewCandidate  = errors.New("Baseline pointer is not a supported explicit local baseline candidate. Supply a pointer to a declared example, default, or single-value enum, or provide a value.")
 	errReviewRefLimit   = errors.New("Reference work limit exceeded. Simplify or split the spec.")
 	errReviewRefCycle   = errors.New("Cyclic baseline reference. Break the recursive reference chain.")
@@ -33,6 +32,9 @@ type draftReviewReport struct {
 	Parameters    map[string]draftReviewDecision `json:"parameters"`
 	ReportType    string                         `json:"report_type"`
 	SchemaVersion int                            `json:"schema_version"`
+	Generator     int                            `json:"generator_version"`
+	SpecSHA256    string                         `json:"spec_sha256"`
+	BundleSHA256  string                         `json:"draft_bundle_sha256"`
 	Source        Source                         `json:"source"`
 }
 
@@ -42,27 +44,13 @@ type draftReviewDecision struct {
 	Digest string `json:"value_sha256,omitempty"`
 }
 
-// BuildDraftReview validates one exported draft against the current OpenAPI
-// inventory and produces an inert review report. source is the caller-resolved
-// cwd-relative slash label. Inputs are bytes; this function performs no I/O.
+// ReviewDraft validates a bundle against the current document and reviews
+// the explicitly selected input. It produces only inert review metadata.
 // Baseline scalars are used for digests only, never returned or diagnosed.
-func BuildDraftReview(specJSON []byte, source string, draftTOML, answersJSON []byte) (report []byte, inputID string, err error) {
-	if !utf8.ValidString(source) || path.IsAbs(source) || source == "." || source == ".." ||
-		strings.HasPrefix(source, "../") || strings.ContainsRune(source, 0) || path.Clean(source) != source {
-		return nil, "", errors.New("Spec is outside the current working directory. Run from a directory containing the spec.")
-	}
-	inventory, err := BuildInventory(specJSON, source)
+func (d *Document) ReviewDraft(ctx context.Context, bundle []byte, inputID string, answersJSON []byte) ([]byte, error) {
+	operation, item, err := d.validateBundle(ctx, bundle, inputID)
 	if err != nil {
-		return nil, "", errors.New("Cannot inventory the spec. Check its format, declarations, and references, then rerun discovery.")
-	}
-	var draft map[string]any
-	if len(draftTOML) > 1<<20 || !utf8.Valid(draftTOML) || toml.Unmarshal(draftTOML, &draft) != nil {
-		return nil, "", errors.New("Cannot read the draft. Supply a UTF-8 draft exported by discover.")
-	}
-	id, _ := draft["input_id"].(string)
-	operation, item := findReviewInput(inventory, id)
-	if item == nil {
-		return nil, "", errors.New("Draft input is missing or stale. Rerun discovery and review the current input.")
+		return nil, err
 	}
 	query := make([]Input, 0, len(operation.Inputs))
 	for _, input := range operation.Inputs {
@@ -70,26 +58,21 @@ func BuildDraftReview(specJSON []byte, source string, draftTOML, answersJSON []b
 			query = append(query, input)
 		}
 	}
-	if !operation.Compatible || !item.Compatible || item.IgnoredReason != nil ||
-		!currentReviewDraft(draftTOML, source, *operation, *item) {
-		return nil, "", errDraftStale
-	}
-
 	parsed, err := strictjson.Parse(answersJSON)
 	if err != nil || !validJSONScalars(parsed, len(answersJSON)) {
-		return nil, "", errors.New("Cannot read review answers. Supply a bounded UTF-8 JSON file with unique keys.")
+		return nil, errors.New("Cannot read review answers. Supply a bounded UTF-8 JSON file with unique keys.")
 	}
 	config, ok := parsed.(map[string]any)
 	_, hasVerdict := config["expected_verdict"]
 	_, hasParameters := config["parameters"]
 	if !ok || len(config) != 3 || config["version"] != json.Number("1") || !hasVerdict || !hasParameters {
-		return nil, "", errors.New("Invalid review answers. Set version to 1 and provide only expected_verdict and parameters.")
+		return nil, errors.New("Invalid review answers. Set version to 1 and provide only expected_verdict and parameters.")
 	}
 	verdict, _ := config["expected_verdict"].(string)
 	switch verdict {
 	case "not_detected", "inconclusive", "vulnerable":
 	default:
-		return nil, "", errors.New("Expected verdict is missing or invalid. Explicitly set expected_verdict to not_detected, inconclusive, or vulnerable.")
+		return nil, errors.New("Expected verdict is missing or invalid. Explicitly set expected_verdict to not_detected, inconclusive, or vulnerable.")
 	}
 	parameters, ok := config["parameters"].(map[string]any)
 	known := 0
@@ -99,25 +82,28 @@ func BuildDraftReview(specJSON []byte, source string, draftTOML, answersJSON []b
 		}
 	}
 	if !ok || len(parameters) != known {
-		return nil, "", errors.New("Answers contain unknown parameters or an invalid parameters object. Use only declared query names from the draft.")
+		return nil, errors.New("Answers contain unknown parameters or an invalid parameters object. Use only declared query names from the draft.")
 	}
 	result := draftReviewReport{
 		Verdict: verdict, InputID: item.ID, Parameters: make(map[string]draftReviewDecision, len(query)),
-		ReportType: "discovery_draft_review", SchemaVersion: 1, Source: item.Source,
+		ReportType: "discovery_draft_review", SchemaVersion: 2, Source: item.Source,
+		Generator: GeneratorVersion, SpecSHA256: d.digest, BundleSHA256: digestBytes(bundle),
 	}
-	candidates := draftReviewCandidates{spec: specJSON, targets: make(map[string]referenceTarget), digests: make(map[string]string)}
+	candidates := draftReviewCandidates{ctx: ctx, root: d.root, targets: make(map[string]referenceTarget), digests: make(map[string]string)}
 	for _, input := range query {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		decision, err := candidates.decision(input, parameters[input.Name])
 		if err != nil {
-			return nil, "", err
+			return nil, err
 		}
 		result.Parameters[input.Name] = decision
 	}
-	report, err = encodeOfflineJSON(result)
-	if err != nil {
-		return nil, "", err
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	return report, item.ID, nil
+	return MarshalArtifact(result)
 }
 
 func findReviewInput(inventory Inventory, id string) (*InventoryOperation, *Input) {
@@ -138,52 +124,13 @@ func findReviewInput(inventory Inventory, id string) (*InventoryOperation, *Inpu
 	return operation, input
 }
 
-// EncodeDraft emits the released deterministic draft for a selected input.
-// Review compares these bytes with a fresh export from the current inventory.
-func EncodeDraft(source string, operation InventoryOperation, item Input) []byte {
-	return encodeDraft(source, operation, item, true)
-}
-
-func currentReviewDraft(data []byte, source string, operation InventoryOperation, item Input) bool {
-	// Keep accepting drafts produced before the Go writer matched the
-	// released Unicode line-separator spelling.
-	return len(data) <= 65536 && (bytes.Equal(data, EncodeDraft(source, operation, item)) ||
-		bytes.Equal(data, encodeDraft(source, operation, item, false)))
-}
-
-func encodeDraft(source string, operation InventoryOperation, item Input, released bool) []byte {
-	const decisions = `["route mapping and baseline query values", "trusted target, authorization, and any credential requirements", "reviewed check configuration and probe inputs", "expected verdict", "trusted limits and required Schema v1 case fields"]`
-	const header = "kind = \"vintar_review_draft\"\ndraft_version = 1\nid = %s\ninput_id = %s\nmethod = %s\npath = %s\nquery_parameter = %s\nmissing_decisions = %s\n\n[source]\nfile = %s\noperation = %s\noperation_definition = %s\ndeclaration = %s\ndefinition = %s\n"
-	releaseEscapes := strings.NewReplacer(`\\`, `\\`, `\u2028`, "\u2028", `\u2029`, "\u2029")
-	quote := func(s string) string {
-		var b strings.Builder
-		enc := json.NewEncoder(&b)
-		enc.SetEscapeHTML(false)
-		_ = enc.Encode(s)
-		text := strings.ReplaceAll(strings.TrimSuffix(b.String(), "\n"), "\x7f", `\u007f`)
-		if released {
-			return releaseEscapes.Replace(text)
-		}
-		return text
-	}
-	var expected bytes.Buffer
-	fmt.Fprintf(&expected, header, quote("case-"+strings.TrimPrefix(item.ID, "input-")), quote(item.ID),
-		quote(operation.Method), quote(operation.Path), quote(item.Name), decisions, quote(source),
-		quote(operation.Source.Pointer), quote(operation.Definition.Pointer), quote(item.Source.Pointer), quote(item.Definition.Pointer))
-	for _, param := range operation.Inputs {
-		if param.Location == "query" {
-			fmt.Fprintf(&expected, "\n[[query_parameters]]\nname = %s\nrequired = %t\n", quote(param.Name), param.Required)
-		}
-	}
-	return expected.Bytes()
-}
-
 type draftReviewCandidates struct {
-	spec    []byte
-	root    map[string]any
-	targets map[string]referenceTarget
-	digests map[string]string
-	work    int
+	ctx          context.Context
+	root         map[string]any
+	targets      map[string]referenceTarget
+	digests      map[string]string
+	work         int
+	exampleBytes int
 }
 
 func (c *draftReviewCandidates) decision(input Input, raw any) (draftReviewDecision, error) {
@@ -206,7 +153,7 @@ func (c *draftReviewCandidates) decision(input Input, raw any) (draftReviewDecis
 	case len(answer) == 1 && hasValue:
 	case hasPointer && (len(answer) == 1 || len(answer) == 2 && hasDigest):
 		text, ok := pointer.(string)
-		if !ok || !strings.HasPrefix(text, "/") {
+		if !ok || len(text) > maxMetadataText || !strings.HasPrefix(text, "/") {
 			return draftReviewDecision{}, errReviewCandidate
 		}
 		var err error
@@ -272,15 +219,6 @@ type reviewExampleRef struct {
 }
 
 func (c *draftReviewCandidates) candidate(input Input, pointer string) (string, any, error) {
-	if c.root == nil {
-		// BuildInventory has already validated this document. Parse only if a
-		// decision actually needs access to the original scalar candidates.
-		parsed, err := strictjson.Parse(c.spec)
-		if err != nil {
-			return "", nil, errReviewCandidate
-		}
-		c.root, _ = parsed.(map[string]any)
-	}
 	// Inventory pointers are plain RFC 6901 strings rather than URI
 	// fragments; protect literal '%' before reusing fragment traversal.
 	definition := input.Definition.Pointer
@@ -291,17 +229,25 @@ func (c *draftReviewCandidates) candidate(input Input, pointer string) (string, 
 	}
 	var refs []reviewExampleRef
 	pointerTarget, selectsValue := strings.CutSuffix(pointer, "/value")
-	checkExamples := func(node map[string]any, site string) (any, bool) {
+	checkExamples := func(node map[string]any, site string) (any, bool, error) {
 		if pointer == site+"/example" {
 			if value, ok := node["example"]; ok {
-				return value, true
+				return value, true, nil
 			}
 		}
 		examples, _ := node["examples"].(map[string]any)
 		prefix := site + "/examples/"
 		suffix, underExamples := strings.CutPrefix(pointer, prefix)
 		key, valuePointer := strings.CutSuffix(suffix, "/value")
-		for name, value := range examples {
+		for _, name := range slices.Sorted(maps.Keys(examples)) {
+			if err := c.ctx.Err(); err != nil {
+				return nil, false, err
+			}
+			c.exampleBytes += len(name) + 1
+			if c.exampleBytes > MaxDocumentBytes {
+				return nil, false, errReviewRefLimit
+			}
+			value := examples[name]
 			example, ok := value.(map[string]any)
 			if !ok {
 				continue
@@ -310,6 +256,10 @@ func (c *draftReviewCandidates) candidate(input Input, pointer string) (string, 
 			atValue := underExamples && valuePointer && key == token
 			if raw, hasRef := example["$ref"]; hasRef {
 				text, ok := raw.(string)
+				c.exampleBytes += len(text)
+				if c.exampleBytes > MaxDocumentBytes {
+					return nil, false, errReviewRefLimit
+				}
 				fragment, local := strings.CutPrefix(text, "#")
 				selected := atValue || underExamples && suffix == token
 				valid := false
@@ -326,14 +276,14 @@ func (c *draftReviewCandidates) candidate(input Input, pointer string) (string, 
 			if atValue {
 				value, hasValue := example["value"]
 				if _, external := example["externalValue"]; hasValue && !external {
-					return value, true
+					return value, true, nil
 				}
 			}
 		}
-		return nil, false
+		return nil, false, nil
 	}
-	if value, ok := checkExamples(parameter, definition); ok {
-		return pointer, value, nil
+	if value, ok, err := checkExamples(parameter, definition); ok || err != nil {
+		return pointer, value, err
 	}
 	if raw, ok := parameter["schema"]; ok {
 		resolved, site, err := c.resolve(raw, definition+"/schema")
@@ -341,8 +291,8 @@ func (c *draftReviewCandidates) candidate(input Input, pointer string) (string, 
 			return "", nil, err
 		}
 		schema, _ := resolved.(map[string]any) // OpenAPI 3.1 boolean schemas have no candidates.
-		if value, ok := checkExamples(schema, site); ok {
-			return pointer, value, nil
+		if value, ok, err := checkExamples(schema, site); ok || err != nil {
+			return pointer, value, err
 		}
 		if token, ok := strings.CutPrefix(pointer, site+"/examples/"); ok && canonicalDecimal(token) {
 			list, _ := schema["examples"].([]any)
@@ -423,6 +373,9 @@ func reviewPointerFragment(fragment string) (string, bool) {
 func (c *draftReviewCandidates) resolve(value any, site string) (any, string, error) {
 	var trail [24]string
 	for hops := 0; ; hops++ {
+		if err := c.ctx.Err(); err != nil {
+			return nil, "", err
+		}
 		node, ok := value.(map[string]any)
 		if !ok {
 			return value, site, nil
@@ -439,6 +392,9 @@ func (c *draftReviewCandidates) resolve(value any, site string) (any, string, er
 		fragment, local := strings.CutPrefix(text, "#")
 		if !ok || !local {
 			return nil, "", errReviewRefLocal
+		}
+		if len(fragment) > maxMetadataText {
+			return nil, "", errReviewRefLimit
 		}
 		target, cached := c.targets[text]
 		if !cached {

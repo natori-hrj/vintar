@@ -13,10 +13,15 @@ type bodyInventory struct {
 }
 
 func (b bodyInventory) inputs(raw any, declared Source) ([]Input, error) {
-	*b.refs.held = append(*b.refs.held, Held{Source: declared, Reason: "Request bodies are outside the v1 query model. Review this body separately."})
+	if !b.refs.addHold(declared, nil, "Request bodies are outside the v1 query model. Review this body separately.") {
+		return nil, errInventoryInput
+	}
 	resolved, definition, trail, err := b.refs.resolve(raw, declared, nil)
+	if err != nil {
+		return nil, err
+	}
 	body, ok := resolved.(map[string]any)
-	if err != nil || !ok {
+	if !ok {
 		return nil, errInventoryInput
 	}
 	content, ok := body["content"].(map[string]any)
@@ -30,12 +35,16 @@ func (b bodyInventory) inputs(raw any, declared Source) ([]Input, error) {
 	var fields []Input
 	for _, media := range slices.Sorted(maps.Keys(content)) {
 		descriptor, ok := content[media].(map[string]any)
-		if !ok || !b.consume() {
+		if !ok || len(media) > maxMetadataText || !b.refs.chargeWork(1) {
 			return nil, errInventoryInput
 		}
 		site := Source{definition.File, definition.Pointer + "/content/" + escapeToken.Replace(media)}
 		path := [][2]string{{"media", media}}
-		fields = append(fields, b.field(media, required, declared, site, path))
+		field := b.field(media, required, declared, site, path)
+		if !b.refs.spendInput(field) {
+			return nil, errInventoryInput
+		}
+		fields = append(fields, field)
 		if schema, has := descriptor["schema"]; has {
 			site.Pointer += "/schema"
 			if err := b.schema(schema, site, media, "", false, path, trail, &fields); err != nil {
@@ -46,13 +55,8 @@ func (b bodyInventory) inputs(raw any, declared Source) ([]Input, error) {
 	return fields, nil
 }
 
-func (b bodyInventory) consume() bool {
-	(*b.refs.work)++
-	return *b.refs.work <= 8192
-}
-
 func (b bodyInventory) schema(raw any, declared Source, media, name string, required bool, path [][2]string, trail []string, fields *[]Input) error {
-	if len(path)-1 > 48 || !b.consume() {
+	if len(path)-1 > 48 || len(name) > maxMetadataText || len(declared.Pointer) > maxMetadataText || !b.refs.chargeWork(1) {
 		return errInventoryInput
 	}
 	schema, definition, trail, err := b.refs.schema(raw, declared, trail, b.version)
@@ -60,11 +64,17 @@ func (b bodyInventory) schema(raw any, declared Source, media, name string, requ
 		return err
 	}
 	if name != "" {
-		*fields = append(*fields, b.field(media+"#"+name, required, declared, definition, path))
+		field := b.field(media+"#"+name, required, declared, definition, path)
+		if !b.refs.spendInput(field) {
+			return errInventoryInput
+		}
+		*fields = append(*fields, field)
 	}
 	for _, key := range []string{"allOf", "anyOf", "oneOf", "additionalProperties", "$dynamicRef", "$id"} {
 		if _, has := schema[key]; has {
-			*b.refs.held = append(*b.refs.held, Held{Source: Source{definition.File, definition.Pointer + "/" + key}, Reason: "Body schema construct is unsupported. Review its declarations separately."})
+			if !b.refs.addHold(Source{definition.File, definition.Pointer + "/" + key}, nil, "Body schema construct is unsupported. Review its declarations separately.") {
+				return errInventoryInput
+			}
 		}
 	}
 	if _, has := schema["$id"]; has {
@@ -73,18 +83,19 @@ func (b bodyInventory) schema(raw any, declared Source, media, name string, requ
 	if _, has := schema["$dynamicRef"]; has {
 		return nil
 	}
-	var requiredNames []string
+	var requiredNames map[string]struct{}
 	if value, has := schema["required"]; has {
 		names, ok := value.([]any)
-		if !ok {
+		if !ok || !b.refs.chargeWork(len(names)) {
 			return errInventoryInput
 		}
+		requiredNames = make(map[string]struct{}, len(names))
 		for _, value := range names {
 			name, ok := value.(string)
 			if !ok {
 				return errInventoryInput
 			}
-			requiredNames = append(requiredNames, name)
+			requiredNames[name] = struct{}{}
 		}
 	}
 	if value, has := schema["properties"]; has {
@@ -93,9 +104,13 @@ func (b bodyInventory) schema(raw any, declared Source, media, name string, requ
 			return errInventoryInput
 		}
 		for _, key := range slices.Sorted(maps.Keys(props)) {
+			if len(key) > maxMetadataText {
+				return errInventoryInput
+			}
 			token := escapeToken.Replace(key)
 			site := Source{definition.File, definition.Pointer + "/properties/" + token}
-			if err := b.schema(props[key], site, media, name+"/"+token, slices.Contains(requiredNames, key), append(path, [2]string{"property", key}), trail, fields); err != nil {
+			_, required := requiredNames[key]
+			if err := b.schema(props[key], site, media, name+"/"+token, required, append(path, [2]string{"property", key}), trail, fields); err != nil {
 				return err
 			}
 		}

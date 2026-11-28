@@ -1,6 +1,7 @@
 package discovery
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"strings"
@@ -12,15 +13,20 @@ type referenceTarget struct {
 }
 
 type inventoryReferences struct {
+	ctx        context.Context
 	root       map[string]any
 	targets    map[string]referenceTarget
 	held       *[]Held
-	work       *int
+	work       int
 	references int
+	textBytes  int
 }
 
 func (r *inventoryReferences) resolve(value any, source Source, trail []string) (any, Source, []string, error) {
 	for {
+		if err := r.ctx.Err(); err != nil {
+			return nil, Source{}, nil, err
+		}
 		node, ok := value.(map[string]any)
 		if !ok {
 			return value, source, trail, nil
@@ -35,7 +41,7 @@ func (r *inventoryReferences) resolve(value any, source Source, trail []string) 
 		}
 		text, ok := ref.(string)
 		fragment, local := strings.CutPrefix(text, "#")
-		if !ok || !local {
+		if !ok || !local || len(fragment) > maxMetadataText {
 			return nil, Source{}, nil, errInventoryInput
 		}
 		target, cached := r.targets[text]
@@ -67,13 +73,40 @@ func (r *inventoryReferences) resolve(value any, source Source, trail []string) 
 }
 
 func (r *inventoryReferences) hold(source Source, key, reason string) bool {
-	(*r.work)++
-	if *r.work > 8192 {
+	if !r.chargeWork(1) || len(key) > maxMetadataText {
 		return false
 	}
 	source.Pointer += "/" + escapeToken.Replace(key)
-	*r.held = append(*r.held, Held{Source: source, Reason: reason})
+	return r.addHold(source, nil, reason)
+}
+
+func (r *inventoryReferences) chargeWork(count int) bool {
+	r.work += count
+	return r.work <= 8192
+}
+
+func (r *inventoryReferences) spend(fields ...string) bool {
+	for _, field := range fields {
+		r.textBytes += len(field)
+	}
+	return r.textBytes <= MaxArtifactBytes
+}
+
+func (r *inventoryReferences) spendInput(input Input) bool {
+	return r.spend(input.Name, input.Location, input.Source.File, input.Source.Pointer, input.Definition.File, input.Definition.Pointer)
+}
+
+func (r *inventoryReferences) addHold(source Source, definition *Source, reason string) bool {
+	if !r.spendHold(source, definition, reason) {
+		return false
+	}
+	*r.held = append(*r.held, Held{Source: source, Definition: definition, Reason: reason})
 	return true
+}
+
+func (r *inventoryReferences) spendHold(source Source, definition *Source, reason string) bool {
+	return r.spend(source.File, source.Pointer, reason) &&
+		(definition == nil || r.spend(definition.File, definition.Pointer))
 }
 
 func (r *inventoryReferences) schema(raw any, source Source, trail []string, version string) (map[string]any, Source, []string, error) {
@@ -85,7 +118,9 @@ func (r *inventoryReferences) schema(raw any, source Source, trail []string, ver
 		return node, definition, trail, nil
 	}
 	if _, ok := value.(bool); ok && strings.HasPrefix(version, "3.1.") {
-		*r.held = append(*r.held, Held{Source: source, Definition: &definition, Reason: booleanSchemaHold})
+		if !r.addHold(source, &definition, booleanSchemaHold) {
+			return nil, Source{}, nil, errInventoryInput
+		}
 		return nil, definition, trail, nil
 	}
 	return nil, Source{}, nil, errInventoryInput
