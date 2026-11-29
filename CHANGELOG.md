@@ -1,15 +1,25 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.1] - 2026-11-30
+
+- Update the README, changelog, and distribution guide for the published Go
+  module and its version-qualified installation command.
+- Mark Python implementation, SQLi evaluation, and pytest procedures as
+  historical v0.6.0 records that are not runnable from the current Go tree.
+- Clarify which migration-phase and proposed-design documents do not describe
+  current v0.7.x runtime behavior.
+
+## [0.7.0] - 2026-11-30
 
 - Make Go the active build and test implementation. Retire Python source,
   packaging, test tooling and workflows from the development tree. Preserve
   Python releases in Git history and PyPI and retain data used by Go tests.
 - Consolidate CI around Go formatting, tests, vet, race, architecture and
   public contract checks, module verification, Gitleaks and govulncheck.
-- Start from a checkout with `go install ./cmd/vintar`; no Go module tag,
-  release or artifact has been published. The distribution rehearsal is
-  preserved on its historical branch and remains paused.
+- Publish the source-only Go module as `v0.7.0`. Install it with
+  `CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.7.0`.
+  No prebuilt release archives are attached; the distribution rehearsal is
+  preserved on its historical branch.
 - `discover` now publishes a single versioned `drafts.json` bundle. Regenerate
   old drafts and select the input explicitly with `review-draft --input-id`.
 - `materialize-case` revalidates current review artifacts and writes a

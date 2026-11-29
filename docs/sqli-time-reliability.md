@@ -1,6 +1,13 @@
 
 # Time-based SQLi Reliability Evaluation
 
+> [!NOTE]
+> This is a historical v0.6.0/Python evaluation record. The v0.7.0 source
+> tree contains no Python implementation or test tooling, so the Python,
+> uv, and pytest commands below are not runnable from a current checkout.
+> Use the [v0.6.0 tag](https://github.com/natori-hrj/vintar/tree/v0.6.0) to
+> reproduce them; see the [current CI guide](ci-integration.md) for v0.7.0.
+
 ## Purpose
 
 This document defines repeatability metrics for Vintar's

@@ -1,5 +1,12 @@
 # Third-party SQLi evaluation
 
+> [!NOTE]
+> This is a historical v0.6.0/Python evaluation record. The v0.7.0 source tree
+> contains no Python implementation, test tooling, or third-party measurement
+> runner. Use the
+> [v0.6.0 tag](https://github.com/natori-hrj/vintar/tree/v0.6.0) to reproduce
+> the documented procedure.
+
 This manual measurement exercises the complete Vintar pipeline against DSVW
 (SQLite), sqli-dojo-docker (MySQL 8), and OWASP Training Lab (PostgreSQL 16),
 three independent deliberately vulnerable projects. Each target contributes two
