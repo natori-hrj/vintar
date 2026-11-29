@@ -13,8 +13,9 @@ import (
 )
 
 var (
-	errPath  = errors.New("expected a safe path relative to the workspace")
-	errInput = errors.New("cannot read a bounded regular file")
+	errPath   = errors.New("expected a safe path relative to the workspace")
+	errInput  = errors.New("cannot read a bounded regular file")
+	errAccess = errors.New("workspace context and root are required")
 )
 
 type Input struct {
@@ -52,6 +53,9 @@ func filePath(raw string) (string, error) {
 
 // OpenDir opens an existing directory without accepting linked components.
 func OpenDir(ctx context.Context, root *os.Root, name string) (*os.Root, error) {
+	if ctx == nil || root == nil {
+		return nil, errAccess
+	}
 	return openDir(ctx, root, name, false)
 }
 
@@ -106,6 +110,9 @@ func openComponent(ctx context.Context, parent *os.Root, name string, create boo
 }
 
 func ReadFile(ctx context.Context, root *os.Root, path string, limit int64) (Input, error) {
+	if ctx == nil || root == nil {
+		return Input{}, errAccess
+	}
 	name, err := filePath(path)
 	if err != nil {
 		return Input{}, err

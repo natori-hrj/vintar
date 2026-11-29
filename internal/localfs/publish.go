@@ -30,6 +30,9 @@ func PublishFile(ctx context.Context, root *os.Root, path string, data []byte) e
 // no-replace commit point for each artifact. If a later link fails or is
 // canceled, earlier complete artifacts remain in place.
 func Publish(ctx context.Context, root *os.Root, directory string, artifacts []Artifact) error {
+	if ctx == nil || root == nil {
+		return errAccess
+	}
 	for _, artifact := range artifacts {
 		name, err := filePath(artifact.Name)
 		if err != nil || name != artifact.Name || filepath.Base(name) != name ||
