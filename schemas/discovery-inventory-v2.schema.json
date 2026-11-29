@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/natori-hrj/vintar/blob/main/schemas/discovery-inventory-v2.schema.json",
+  "title": "Vintar Discovery Inventory v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report_type", "schema_version", "generator_version", "spec_sha256", "version", "source", "operations", "held"],
+  "properties": {
+    "report_type": {"const": "discovery_inventory"},
+    "schema_version": {"const": 2},
+    "generator_version": {"const": 1},
+    "spec_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "version": {"type": "string", "pattern": "^3\\.[01]\\.[0-9]+$"},
+    "source": {"$ref": "#/$defs/source"},
+    "operations": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/operation"}},
+    "held": {"type": "array", "items": {"$ref": "#/$defs/held"}}
+  },
+  "$defs": {
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "pointer"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "pointer": {"type": "string", "pattern": "^(/|$)"}
+      }
+    },
+    "held": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "definition", "reason"],
+      "properties": {
+        "source": {"$ref": "#/$defs/source"},
+        "definition": {"oneOf": [{"$ref": "#/$defs/source"}, {"type": "null"}]},
+        "reason": {"type": "string"}
+      }
+    },
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "method", "path", "source", "definition", "inputs", "compatible"],
+      "dependentRequired": {
+        "compatibility_blocker": ["compatibility_status"],
+        "compatibility_status": ["compatibility_blocker"]
+      },
+      "properties": {
+        "id": {"type": "string", "pattern": "^op-[0-9a-f]{32}$"},
+        "method": {"enum": ["DELETE", "GET", "HEAD", "OPTIONS", "PATCH", "POST", "PUT", "TRACE"]},
+        "path": {"type": "string", "pattern": "^/"},
+        "source": {"$ref": "#/$defs/source"},
+        "definition": {"$ref": "#/$defs/source"},
+        "inputs": {"type": "array", "items": {"$ref": "#/$defs/input"}},
+        "compatible": {"type": "boolean"},
+        "compatibility_blocker": {"$ref": "#/$defs/held"},
+        "compatibility_status": {"const": "unverified"}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "location", "name", "required", "compatible", "selected", "source", "definition", "ignored_reason"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^input-[0-9a-f]{32}$"},
+        "location": {"type": "string", "minLength": 1},
+        "name": {"type": "string"},
+        "required": {"type": "boolean"},
+        "compatible": {"type": "boolean"},
+        "selected": {"type": "boolean"},
+        "source": {"$ref": "#/$defs/source"},
+        "definition": {"$ref": "#/$defs/source"},
+        "ignored_reason": {"type": ["string", "null"]}
+      }
+    }
+  }
+}

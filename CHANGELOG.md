@@ -2,6 +2,25 @@
 
 ## [Unreleased]
 
+- Make Go the active build and test implementation. Retire Python source,
+  packaging, test tooling and workflows from the development tree. Preserve
+  Python releases in Git history and PyPI and retain data used by Go tests.
+- Consolidate CI around Go formatting, tests, vet, race, architecture and
+  public contract checks, module verification, Gitleaks and govulncheck.
+- Start from a checkout with `go install ./cmd/vintar`; no Go module tag,
+  release or artifact has been published. The distribution rehearsal is
+  preserved on its historical branch and remains paused.
+- `discover` now publishes a single versioned `drafts.json` bundle. Regenerate
+  old drafts and select the input explicitly with `review-draft --input-id`.
+- `materialize-case` revalidates current review artifacts and writes a
+  non-executing GET/query Case Schema v1 TOML file from an explicit config.
+- `verify` evaluates saved observations offline. `materialize-post-json-case`
+  remains unavailable; C5/C7 compatibility work is suspended.
+- Record the approved compatibility exceptions: refuse concealed symlink
+  traversal in draft destinations and bound POST operation-definition digest
+  work across each command. The separate review baseline body limit remains
+  unchanged. See the [Go distribution guide](docs/migration/v0.7.0-go-distribution.md).
+
 ## [0.6.0] - 2026-11-26
 
 **Added**

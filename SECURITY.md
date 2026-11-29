@@ -22,16 +22,15 @@ configuration, credential leakage in reports, or requests to unintended
 network targets.
 
 Findings about your own target application are outside this policy. Follow your
-application's disclosure process for those findings. False `boolean_candidate`
-signals are a [documented limitation](README.md#current-limitations). Open a
-regular issue for those signals and remove any sensitive target details before
-sharing it.
+application's disclosure process for those findings. Open a regular issue for
+historical `boolean_candidate` false signals and remove any sensitive target
+details before sharing it.
 
 Only use Vintar to test systems you own or have explicit permission to test.
 
 ## Dependency Maintenance
 
-The dependency audit checks locked runtime and development dependencies for
-Linux and Python 3.13 on pull requests, pushes to `main`, and weekly. Dependabot
-proposes weekly updates for uv dependencies and pinned GitHub Actions, grouping
-minor and patch updates by ecosystem.
+The [Go CI gate](docs/ci-integration.md) verifies modules, runs govulncheck and
+scans full Git history with Gitleaks on pull requests, pushes to `main`, and
+weekly. Dependabot proposes weekly updates for Go modules and pinned GitHub
+Actions, grouping minor and patch updates by ecosystem.

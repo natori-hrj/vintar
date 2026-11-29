@@ -1,13 +1,9 @@
-# Python-generated files
-__pycache__/
-*.py[oc]
-build/
-dist/
-wheels/
-*.egg-info
-
-# Virtual environments
-.venv
+# Local binaries, build outputs, and secrets
+/vintar
+/vintar.exe
+/dist/
+*.test
+*.test.exe
 .env
 
 # Local project planning
