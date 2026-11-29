@@ -1,0 +1,76 @@
+name: Vintar native platform acceptance
+
+on:
+  push:
+    branches: [ci/native-acceptance-19f10ba]
+
+permissions:
+  contents: read
+
+env:
+  VINTAR_SOURCE_SHA: 19f10bae31e596a33fc3773947ba4257c9bba894
+
+jobs:
+  native:
+    if: github.repository == 'natori-hrj/vintar'
+    name: Native ${{ matrix.target }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      max-parallel: 5
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux/amd64
+            runner_arch: X64
+          - runner: ubuntu-24.04-arm
+            target: linux/arm64
+            runner_arch: ARM64
+          - runner: macos-15-intel
+            target: darwin/amd64
+            runner_arch: X64
+          - runner: macos-15
+            target: darwin/arm64
+            runner_arch: ARM64
+          - runner: windows-2025
+            target: windows/amd64
+            runner_arch: X64
+    steps:
+      - name: Check out the reviewed driver
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: driver
+          persist-credentials: false
+      - name: Check out the exact accepted product
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.VINTAR_SOURCE_SHA }}
+          path: source
+          persist-credentials: false
+      - name: Set up the pinned native Go toolchain
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Verify runner and checkout identities
+        shell: bash
+        env:
+          EXPECTED_RUNNER_ARCH: ${{ matrix.runner_arch }}
+          ACTUAL_RUNNER_ARCH: ${{ runner.arch }}
+        run: |
+          set -euo pipefail
+          printf 'Driver SHA: %s\nProduct SHA: %s\nRunner: %s %s\n' \
+            "$GITHUB_SHA" "$VINTAR_SOURCE_SHA" "$RUNNER_OS" "$ACTUAL_RUNNER_ARCH"
+          test "$GITHUB_REF" = refs/heads/ci/native-acceptance-19f10ba
+          test "$(git -C driver rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$EXPECTED_RUNNER_ARCH" = "$ACTUAL_RUNNER_ARCH"
+      - name: Build and run native product acceptance
+        shell: bash
+        env:
+          VINTAR_NATIVE_TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          # Run the reviewed Git blob even if the checkout converted line endings.
+          git -C driver show HEAD:.github/native-acceptance.sh | bash -s -- source "$RUNNER_TEMP"
