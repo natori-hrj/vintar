@@ -42,7 +42,7 @@ func Publish(ctx context.Context, root *os.Root, directory string, artifacts []A
 	}
 	parent, err := openDir(ctx, root, directory, len(artifacts) > 0)
 	if err != nil {
-		if len(artifacts) == 0 && errors.Is(err, os.ErrNotExist) {
+		if len(artifacts) == 0 && !errors.Is(err, errPath) && errors.Is(err, os.ErrNotExist) {
 			return nil
 		}
 		return err

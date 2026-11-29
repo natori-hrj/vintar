@@ -1,9 +1,28 @@
 package localfs
 
 import (
+	"errors"
 	"os"
 	"testing"
 )
+
+func TestCheckedDirectoryErrorPreservesDisappearance(t *testing.T) {
+	cause := &os.PathError{Op: "open", Path: "output", Err: os.ErrNotExist}
+	err := checkedDirectoryError(cause)
+	var pathErr *os.PathError
+	if !errors.Is(err, errPath) || !errors.Is(err, os.ErrNotExist) ||
+		!errors.As(err, &pathErr) || pathErr != cause {
+		t.Fatalf("checkedDirectoryError = %v; want unsafe path with original cause", err)
+	}
+	root, err := os.OpenRoot(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	if err := Publish(t.Context(), root, "missing", nil); err != nil {
+		t.Fatalf("empty publish to initially absent directory: %v", err)
+	}
+}
 
 func TestPublicAPIsRejectMissingWorkspaceAuthority(t *testing.T) {
 	root, err := os.OpenRoot(t.TempDir())

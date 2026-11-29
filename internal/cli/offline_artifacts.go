@@ -110,7 +110,7 @@ func runPostJSONInventory(ctx context.Context, root *os.Root, opts offlineOption
 	const failed = "invalid or unreadable OpenAPI spec. Check the local file format, declarations, references, and limits, then try again."
 	spec, err := readOfflineSpec(ctx, root, opts.spec)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, failed)
+		return offlineInputFailure(ctx, stderr, err, failed)
 	}
 	report, summary, err := discovery.BuildPostJSONInventoryContext(ctx, spec.Data, spec.Label)
 	switch {
@@ -131,15 +131,15 @@ func runPostJSONReview(ctx context.Context, root *os.Root, opts offlineOptions, 
 	const failed = "cannot complete offline POST JSON review. Check the local spec, current inventory, answers, and writable output path."
 	spec, err := readOfflineSpec(ctx, root, opts.spec)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, failed)
+		return offlineInputFailure(ctx, stderr, err, failed)
 	}
 	artifact, err := localfs.ReadFile(ctx, root, opts.artifact, maxPostReportBytes)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, failed)
+		return offlineInputFailure(ctx, stderr, err, failed)
 	}
 	answers, err := localfs.ReadFile(ctx, root, opts.answers, maxPostReviewBytes)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, failed)
+		return offlineInputFailure(ctx, stderr, err, failed)
 	}
 
 	report, id, err := discovery.BuildPostJSONReviewContext(ctx, spec.Data, spec.Label, artifact.Data, answers.Data)
@@ -160,6 +160,13 @@ func runPostJSONReview(ctx context.Context, root *os.Root, opts offlineOptions, 
 		"schema_version": 1, "report_type": "post_json_discovery_review_summary", "candidate_id": id,
 	})
 	return writeText(stdout, stderr, string(summary)+"\n", 0)
+}
+
+func offlineInputFailure(ctx context.Context, stderr io.Writer, err error, invalidMessage string) int {
+	if errors.Is(err, localfs.ErrReadIO) {
+		return offlineFailure(ctx, stderr, operation, "Cannot read offline inputs. Check workspace access and storage.")
+	}
+	return offlineFailure(ctx, stderr, badInput, invalidMessage)
 }
 
 func offlineFailure(ctx context.Context, stderr io.Writer, category failure, message string) int {

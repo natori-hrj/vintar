@@ -4,6 +4,7 @@ package localfs
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -17,6 +18,9 @@ var (
 	errInput  = errors.New("cannot read a bounded regular file")
 	errAccess = errors.New("workspace context and root are required")
 )
+
+// ErrReadIO identifies an operational failure while reading an offline input.
+var ErrReadIO = errors.New("offline input I/O failed")
 
 type Input struct {
 	Data  []byte
@@ -97,16 +101,33 @@ func openComponent(ctx context.Context, parent *os.Root, name string, create boo
 	}
 	child, err := parent.OpenRoot(name)
 	if err != nil {
-		return nil, err
+		return nil, checkedDirectoryError(err)
 	}
 	opened, openErr := child.Stat(".")
 	linked, linkErr := parent.Lstat(name)
-	if openErr != nil || linkErr != nil || !ordinary(opened) || !ordinary(linked) ||
+	if openErr != nil || linkErr != nil {
+		child.Close()
+		err := openErr
+		if err == nil {
+			err = linkErr
+		}
+		return nil, checkedDirectoryError(err)
+	}
+	if !ordinary(opened) || !ordinary(linked) ||
 		!os.SameFile(before, opened) || !os.SameFile(before, linked) {
 		child.Close()
 		return nil, errPath
 	}
 	return child, nil
+}
+
+// A directory that disappeared after Lstat must not look like an output
+// directory that was absent from the start.
+func checkedDirectoryError(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%w: %w", errPath, err)
+	}
+	return err
 }
 
 func ReadFile(ctx context.Context, root *os.Root, path string, limit int64) (Input, error) {
@@ -120,45 +141,79 @@ func ReadFile(ctx context.Context, root *os.Root, path string, limit int64) (Inp
 	parentName := filepath.Dir(name)
 	parent, err := OpenDir(ctx, root, parentName)
 	if err != nil {
-		return Input{}, err
+		return Input{}, inputReadError(err)
 	}
 	defer parent.Close()
 
 	leaf := filepath.Base(name)
 	before, err := parent.Lstat(leaf)
-	if err != nil || !before.Mode().IsRegular() || !ordinary(before) || before.Size() > limit {
+	if err != nil {
+		return Input{}, inputReadError(err)
+	}
+	if !before.Mode().IsRegular() || !ordinary(before) || before.Size() > limit {
 		return Input{}, errInput
 	}
 	f, err := parent.OpenFile(leaf, readFlags, 0)
 	if err != nil {
-		return Input{}, errInput
+		return Input{}, inputReadError(err)
 	}
 	defer f.Close()
-	opened, err := f.Stat()
-	if err != nil || !SameSnapshot(before, opened) || !singleLink(f, opened) {
-		return Input{}, errInput
+	if _, err := inputSnapshot(f, before); err != nil {
+		return Input{}, err
 	}
 	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || int64(len(data)) != before.Size() {
+	if err != nil {
+		return Input{}, fmt.Errorf("%w: %w", ErrReadIO, err)
+	}
+	if int64(len(data)) != before.Size() {
 		return Input{}, errInput
 	}
-	after, err := f.Stat()
-	if err != nil || !SameSnapshot(before, after) || !singleLink(f, after) {
-		return Input{}, errInput
-	}
-	current, err := OpenDir(ctx, root, parentName)
+	after, err := inputSnapshot(f, before)
 	if err != nil {
 		return Input{}, err
 	}
+	current, err := OpenDir(ctx, root, parentName)
+	if err != nil {
+		return Input{}, inputReadError(err)
+	}
 	defer current.Close()
 	linked, err := current.Lstat(leaf)
-	if err != nil || !SameSnapshot(before, linked) {
+	if err != nil {
+		return Input{}, inputReadError(err)
+	}
+	if !SameSnapshot(before, linked) {
 		return Input{}, errInput
 	}
 	if err := ctx.Err(); err != nil {
 		return Input{}, err
 	}
 	return Input{Data: data, Label: filepath.ToSlash(name), Info: after}, nil
+}
+
+func inputReadError(err error) error {
+	if errors.Is(err, errPath) || errors.Is(err, os.ErrNotExist) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || isSymlinkLoop(err) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", ErrReadIO, err)
+}
+
+func inputSnapshot(f *os.File, before os.FileInfo) (os.FileInfo, error) {
+	info, err := f.Stat()
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrReadIO, err)
+	}
+	if !SameSnapshot(before, info) {
+		return nil, errInput
+	}
+	single, err := singleLink(f, info)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrReadIO, err)
+	}
+	if !single {
+		return nil, errInput
+	}
+	return info, nil
 }
 
 // SameSnapshot checks identity and the available change metadata.

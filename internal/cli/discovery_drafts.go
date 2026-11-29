@@ -36,15 +36,15 @@ func runDraftReview(ctx context.Context, root *os.Root, opts offlineOptions, std
 	const failed = "Cannot read the OpenAPI spec, draft bundle, or review answers."
 	doc, err := readDocument(ctx, root, opts.spec)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, failed)
+		return offlineInputFailure(ctx, stderr, err, failed)
 	}
 	bundle, err := localfs.ReadFile(ctx, root, opts.artifact, discovery.MaxArtifactBytes)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, failed)
+		return offlineInputFailure(ctx, stderr, err, failed)
 	}
 	answers, err := localfs.ReadFile(ctx, root, opts.answers, discovery.MaxDocumentBytes)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, failed)
+		return offlineInputFailure(ctx, stderr, err, failed)
 	}
 	report, err := doc.ReviewDraft(ctx, bundle.Data, opts.inputID, answers.Data)
 	if err != nil {

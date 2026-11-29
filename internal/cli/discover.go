@@ -18,7 +18,7 @@ func runDiscover(ctx context.Context, root *os.Root, opts offlineOptions, stdout
 	const invalid = "invalid OpenAPI spec. Check the local file format, declarations, references, and limits."
 	doc, err := readDocument(ctx, root, opts.spec)
 	if err != nil {
-		return offlineFailure(ctx, stderr, badInput, invalid)
+		return offlineInputFailure(ctx, stderr, err, invalid)
 	}
 	inventory, err := doc.Inventory(ctx)
 	if err != nil {
@@ -28,7 +28,7 @@ func runDiscover(ctx context.Context, root *os.Root, opts offlineOptions, stdout
 	if opts.selection != "" {
 		selection, err := localfs.ReadFile(ctx, root, opts.selection, maxOfflineSpecBytes)
 		if err != nil {
-			return offlineFailure(ctx, stderr, badInput, "Cannot read selection. Supply a bounded local TOML file.")
+			return offlineInputFailure(ctx, stderr, err, "Cannot read selection. Supply a bounded local TOML file.")
 		}
 		approved, err = parseDiscoverySelection(selection.Data)
 		if err == nil {
