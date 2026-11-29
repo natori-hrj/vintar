@@ -1,5 +1,12 @@
 # Boolean-based SQL Injection Verification Contract
 
+> [!NOTE]
+> This is a historical v0.6.0/Python contract. The v0.7.0 source tree contains
+> no Python implementation or test tooling, and its public `verify` command
+> evaluates saved observations offline. Use the
+> [v0.6.0 tag](https://github.com/natori-hrj/vintar/tree/v0.6.0) to reproduce
+> the Python behavior.
+
 ## Purpose
 
 This document defines the supported behavior, boundaries, and

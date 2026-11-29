@@ -1,6 +1,6 @@
 # Authorization regression contracts
 
-> Historical Python contract. The Go development build does not expose an
+> Historical Python contract. The Go v0.7.0 release does not expose an
 > authorization regression command. See the [current CLI scope](../README.md).
 
 Authorization Case v1 records only explicit, operator-reviewed allow and deny

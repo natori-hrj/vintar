@@ -1,12 +1,18 @@
 # Vintar
 
-Vintar's Go development build inventories local OpenAPI specifications and
+Vintar's Go implementation inventories local OpenAPI specifications and
 produces offline review artifacts. It also includes a single-request HTTP
 inspection command and shell completion generation.
 
-**No Go release has been published.** This build is not a drop-in replacement
-for [the published Python v0.6.0 release](https://github.com/natori-hrj/vintar/tree/v0.6.0).
+**v0.7.0 is the first Go release.** It is not a drop-in replacement for
+[the Python v0.6.0 release](https://github.com/natori-hrj/vintar/tree/v0.6.0).
 `materialize-post-json-case` is unavailable.
+
+Install the released module with Go 1.26.0 or newer:
+
+```sh
+CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.7.0
+```
 
 ## Build from a checkout
 
@@ -20,7 +26,7 @@ vintar version
 vintar --help
 ```
 
-`vintar version` reports `Vintar v0.7.0` in this development build. To identify
+`vintar version` reports `Vintar v0.7.0`. To identify
 the actual checkout used for a build, see the
 [distribution guide](docs/migration/v0.7.0-go-distribution.md).
 

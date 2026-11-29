@@ -1,8 +1,16 @@
 # Enterprise API Security Regression Design
 
-Status: proposed design; no runtime behavior is implemented by this document.
+> [!NOTE]
+> This proposed design describes the Python implementation at v0.5.2. The
+> v0.7.0 source tree contains no Python implementation or test tooling, and
+> this document does not describe current runtime behavior. Use the
+> [v0.6.0 tag](https://github.com/natori-hrj/vintar/tree/v0.6.0) for the last
+> published Python implementation.
 
-## 1. Current state of latest `main`
+Status: historical proposed design; no runtime behavior is implemented by this
+document.
+
+## 1. Historical state of `main`
 
 This design is based on `main` commit `d4c65f7` (also the branch point of
 `enterprise-security-design`) and Vintar 0.5.2.
