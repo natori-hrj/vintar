@@ -40,7 +40,11 @@ func decodeSchemaJSON(t *testing.T, label string, data []byte) any {
 
 func publishedSchemas(t *testing.T, root string) map[string]*jsonschema.Schema {
 	t.Helper()
-	names := []string{batchSchema, caseSchema, inventoryV1, inventoryV2, reviewV1, reviewV2}
+	return compilePublishedSchemas(t, root, batchSchema, caseSchema, inventoryV1, inventoryV2, reviewV1, reviewV2)
+}
+
+func compilePublishedSchemas(t *testing.T, root string, names ...string) map[string]*jsonschema.Schema {
+	t.Helper()
 	compiler := jsonschema.NewCompiler()
 	compiler.UseLoader(offlineLoader{})
 	for _, name := range names {

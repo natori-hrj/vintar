@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/natori-hrj/vintar/blob/main/schemas/discovery-draft-bundle-v2.schema.json",
+  "title": "Vintar Discovery Draft Bundle v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report_type", "schema_version", "generator_version", "source", "spec_sha256", "operations"],
+  "properties": {
+    "report_type": {"const": "discovery_draft_bundle"},
+    "schema_version": {"const": 2},
+    "generator_version": {"const": 1},
+    "source": {"type": "string", "minLength": 1},
+    "spec_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "operations": {"type": "array", "maxItems": 512, "items": {"$ref": "#/$defs/operation"}}
+  },
+  "$defs": {
+    "operation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["method", "path", "query_parameters"],
+      "properties": {
+        "method": {"const": "GET"},
+        "path": {"type": "string", "pattern": "^/"},
+        "query_parameters": {
+          "type": "array",
+          "maxItems": 8192,
+          "items": {"$ref": "#/$defs/parameter"},
+          "contains": {"required": ["input_id"], "properties": {"input_id": {"minLength": 1}}}
+        }
+      }
+    },
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "required", "input_id"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "required": {"type": "boolean"},
+        "input_id": {"type": "string", "pattern": "^(input-[0-9a-f]{32})?$"}
+      }
+    }
+  }
+}

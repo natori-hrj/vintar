@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/natori-hrj/vintar/blob/main/schemas/discovery-draft-review-v2.schema.json",
+  "title": "Vintar Discovery Draft Review v2",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["report_type", "schema_version", "generator_version", "spec_sha256", "draft_bundle_sha256", "expected_verdict", "input_id", "parameters", "source"],
+  "properties": {
+    "report_type": {"const": "discovery_draft_review"},
+    "schema_version": {"const": 2},
+    "generator_version": {"const": 1},
+    "spec_sha256": {"$ref": "#/$defs/sha256"},
+    "draft_bundle_sha256": {"$ref": "#/$defs/sha256"},
+    "expected_verdict": {"enum": ["not_detected", "inconclusive", "vulnerable"]},
+    "input_id": {"type": "string", "pattern": "^input-[0-9a-f]{32}$"},
+    "parameters": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"minLength": 1},
+      "additionalProperties": {"oneOf": [{"$ref": "#/$defs/resolved"}, {"$ref": "#/$defs/omitted"}]}
+    },
+    "source": {"$ref": "#/$defs/source"}
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "pointer"],
+      "properties": {
+        "file": {"type": "string", "minLength": 1},
+        "pointer": {"type": "string", "pattern": "^/"}
+      }
+    },
+    "resolved": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "source", "value_sha256"],
+      "properties": {
+        "status": {"const": "resolved"},
+        "source": {"oneOf": [{"const": "reviewer"}, {"$ref": "#/$defs/source"}]},
+        "value_sha256": {"$ref": "#/$defs/sha256"}
+      }
+    },
+    "omitted": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status"],
+      "properties": {"status": {"const": "omitted"}}
+    }
+  }
+}

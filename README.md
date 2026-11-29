@@ -60,8 +60,8 @@ values. For an operation with one query input named `q`, for example:
 
 `drafts/drafts.json` is published as one bundle. If the spec changes, regenerate
 the inventory and bundle at new paths. A draft or review artifact does not
-authorize execution. See the [Go migration notes](docs/migration/v0.7.0-go-native-redesign.md)
-for artifact versions and provenance.
+authorize execution. See the [published JSON Schemas](docs/migration/v0.7.0-go-native-redesign.md#公開-json-schema)
+for the three artifact formats, versions, and provenance.
 
 `inventory-post-json` and `review-post-json` remain available as offline
 commands. Use their `--help` for flags. Compatibility remediation for these
