@@ -1,6 +1,7 @@
 package localfs
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"errors"
@@ -24,6 +25,26 @@ func PublishFile(ctx context.Context, root *os.Root, path string, data []byte) e
 		return err
 	}
 	return Publish(ctx, root, filepath.Dir(name), []Artifact{{Name: filepath.Base(name), Data: data}})
+}
+
+// PublishFileOrReuse exclusively publishes data, or accepts an existing
+// bounded ordinary file only when its complete contents are identical.
+func PublishFileOrReuse(ctx context.Context, root *os.Root, path string, data []byte) error {
+	err := PublishFile(ctx, root, path, data)
+	if !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	existing, readErr := ReadFile(ctx, root, path, int64(len(data)))
+	if errors.Is(readErr, errTooLarge) {
+		return err
+	}
+	if readErr != nil {
+		return readErr
+	}
+	if !bytes.Equal(existing.Data, data) {
+		return err
+	}
+	return nil
 }
 
 // Publish stages each file before committing any of them. A link is the

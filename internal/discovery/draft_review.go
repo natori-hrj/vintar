@@ -94,7 +94,7 @@ func (d *Document) ReviewDraft(ctx context.Context, bundle []byte, inputID strin
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		decision, err := candidates.decision(input, parameters[input.Name])
+		decision, _, err := candidates.decision(input, parameters[input.Name])
 		if err != nil {
 			return nil, err
 		}
@@ -133,16 +133,16 @@ type draftReviewCandidates struct {
 	exampleBytes int
 }
 
-func (c *draftReviewCandidates) decision(input Input, raw any) (draftReviewDecision, error) {
+func (c *draftReviewCandidates) decision(input Input, raw any) (draftReviewDecision, any, error) {
 	answer, ok := raw.(map[string]any)
 	if !ok {
-		return draftReviewDecision{}, errors.New("Missing or invalid baseline decision. Add value, pointer, or omit to --answers.")
+		return draftReviewDecision{}, nil, errors.New("Missing or invalid baseline decision. Add value, pointer, or omit to --answers.")
 	}
 	if len(answer) == 1 && answer["omit"] == true {
 		if input.Required {
-			return draftReviewDecision{}, errors.New("Required parameters cannot be omitted. Supply a value or baseline pointer.")
+			return draftReviewDecision{}, nil, errors.New("Required parameters cannot be omitted. Supply a value or baseline pointer.")
 		}
-		return draftReviewDecision{Status: "omitted"}, nil
+		return draftReviewDecision{Status: "omitted"}, nil, nil
 	}
 	var provenance any = "reviewer"
 	value, hasValue := answer["value"]
@@ -154,32 +154,32 @@ func (c *draftReviewCandidates) decision(input Input, raw any) (draftReviewDecis
 	case hasPointer && (len(answer) == 1 || len(answer) == 2 && hasDigest):
 		text, ok := pointer.(string)
 		if !ok || len(text) > maxMetadataText || !strings.HasPrefix(text, "/") {
-			return draftReviewDecision{}, errReviewCandidate
+			return draftReviewDecision{}, nil, errReviewCandidate
 		}
 		var err error
 		canonical, value, err = c.candidate(input, text)
 		if err != nil {
-			return draftReviewDecision{}, err
+			return draftReviewDecision{}, nil, err
 		}
 		provenance = Source{File: input.Source.File, Pointer: canonical}
 	default:
-		return draftReviewDecision{}, errors.New("Invalid decision keys. Use value, pointer with optional value_sha256, or omit: true.")
+		return draftReviewDecision{}, nil, errors.New("Invalid decision keys. Use value, pointer with optional value_sha256, or omit: true.")
 	}
 	digest, ok := c.digests[canonical]
 	if !ok {
 		var err error
 		digest, err = reviewScalarDigest(value)
 		if err != nil {
-			return draftReviewDecision{}, err
+			return draftReviewDecision{}, nil, err
 		}
 		if canonical != "" {
 			c.digests[canonical] = digest
 		}
 	}
 	if hasDigest && claimed != digest {
-		return draftReviewDecision{}, errors.New("Stale baseline digest. Rerun discovery and re-confirm the input in --answers.")
+		return draftReviewDecision{}, nil, errors.New("Stale baseline digest. Rerun discovery and re-confirm the input in --answers.")
 	}
-	return draftReviewDecision{Source: provenance, Status: "resolved", Digest: digest}, nil
+	return draftReviewDecision{Source: provenance, Status: "resolved", Digest: digest}, value, nil
 }
 
 func reviewScalarDigest(value any) (string, error) {
@@ -194,21 +194,29 @@ func reviewScalarDigest(value any) (string, error) {
 	case json.Number:
 		literal = value.String()
 	case float64:
-		// Preserve the integer/float distinction, including signed zero,
-		// before strictjson applies the release's float formatting rules.
-		literal = strconv.FormatFloat(value, 'g', -1, 64)
-		if !strings.ContainsAny(literal, ".eE") {
-			literal += ".0"
-		}
-		canonical, err := strictjson.Canonicalize([]byte(literal))
+		var err error
+		literal, err = reviewFloatLiteral(value)
 		if err != nil {
-			return "", errors.New("Invalid baseline number. Supply a finite scalar value.")
+			return "", err
 		}
-		literal = string(canonical)
 	default:
 		return "", errors.New("Baseline query input is not a scalar. Supply a concrete scalar value.")
 	}
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(literal))), nil
+}
+
+func reviewFloatLiteral(value float64) (string, error) {
+	// Preserve the integer/float distinction, including signed zero, before
+	// strictjson applies the release's canonical float formatting rules.
+	literal := strconv.FormatFloat(value, 'g', -1, 64)
+	if !strings.ContainsAny(literal, ".eE") {
+		literal += ".0"
+	}
+	canonical, err := strictjson.Canonicalize([]byte(literal))
+	if err != nil {
+		return "", errors.New("Invalid baseline number. Supply a finite scalar value.")
+	}
+	return string(canonical), nil
 }
 
 type reviewExampleRef struct {

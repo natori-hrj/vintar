@@ -35,6 +35,7 @@ func commands() []command {
 		{"review-draft", "Review a discovery draft offline.", "", runOffline},
 		{"review-post-json", "Review a POST JSON candidate offline.", "", runOffline},
 		{"verify", "Evaluate saved observations offline.", "", runVerify},
+		{"materialize-case", "Materialize one reviewed inert case offline.", "", runMaterializeCase},
 		{"sqli", "Run reviewed SQL injection verification cases.", "verify", runSQLI},
 		{"http", "Inspect one HTTP response.", "send", runHTTP},
 		{"completion", "Write a shell completion script to stdout.", "SHELL", runCompletion},
@@ -70,7 +71,7 @@ func Run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		}
 	}
 	switch args[0] {
-	case "materialize-case", "materialize-post-json-case":
+	case "materialize-post-json-case":
 		return diagnostic(stderr, unavailable, "command is not available in this build")
 	default:
 		return diagnostic(stderr, badUsage, "unknown command or option; see vintar --help")
