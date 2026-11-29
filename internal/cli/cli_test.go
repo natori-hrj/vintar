@@ -101,7 +101,7 @@ func TestCompletionWritesOnlyStdout(t *testing.T) {
 			var out, stderr bytes.Buffer
 			code := Run(t.Context(), []string{"completion", shell}, &out, &stderr)
 			if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "discover") ||
-				strings.Contains(out.String(), "_VINTAR_COMPLETE") || strings.Contains(out.String(), "materialize-case") {
+				strings.Contains(out.String(), "_VINTAR_COMPLETE") || !strings.Contains(out.String(), "materialize-case") {
 				t.Fatalf("exit=%d stdout=%q stderr=%q", code, &out, &stderr)
 			}
 		})

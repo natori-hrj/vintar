@@ -130,6 +130,7 @@ func TestProductBinary(t *testing.T) {
 	t.Run("verify-offline", func(t *testing.T) { checkOfflineVerify(t, root, binary) })
 	t.Run("discover-limits", func(t *testing.T) { checkDiscoveryLimits(t, binary) })
 	t.Run("review-draft-offline", func(t *testing.T) { checkReviewDraftCLI(t, root, binary) })
+	t.Run("materialize-case-offline", func(t *testing.T) { checkMaterializeCaseCLI(t, binary) })
 	t.Run("offline-artifact-schemas", func(t *testing.T) { checkOfflineArtifactSchemas(t, root, binary) })
 	t.Run("inventory-post-json-offline", func(t *testing.T) { checkPostInventoryCLI(t, root, binary) })
 	t.Run("review-post-json-offline", func(t *testing.T) { checkPostReviewCLI(t, root, binary) })
@@ -190,7 +191,7 @@ func TestProductBinary(t *testing.T) {
 	}{
 		{"root-help", []string{"--help"}, 0, []string{
 			"version", "http", "discover", "inventory-post-json",
-			"review-draft", "review-post-json", "completion", "verify",
+			"review-draft", "review-post-json", "materialize-case", "completion", "verify",
 		}},
 		{"http-help", []string{"http", "--help"}, 0, []string{"send"}},
 		{"send-help", []string{"http", "send", "--help"}, 0, []string{"METHOD URL", "-timeout", "-header"}},
@@ -207,7 +208,7 @@ func TestProductBinary(t *testing.T) {
 					t.Errorf("help stdout missing %q: %q", word, got.stdout)
 				}
 			}
-			for _, excluded := range []string{"sqli", "materialize", "install-completion"} {
+			for _, excluded := range []string{"sqli", "materialize-post-json-case", "install-completion"} {
 				if strings.Contains(got.stdout, excluded) {
 					t.Errorf("help advertised unavailable functionality: %q", got.stdout)
 				}
@@ -261,7 +262,6 @@ func TestProductBinary(t *testing.T) {
 	// Suspended and unavailable commands have no parser or dispatch route.
 	for _, args := range [][]string{
 		{"sqli", "verify", "--help"},
-		{"materialize-case", "--help"},
 		{"materialize-post-json-case", "--help"},
 	} {
 		t.Run(args[0]+"-unavailable", func(t *testing.T) {

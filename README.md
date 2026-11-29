@@ -6,8 +6,7 @@ inspection command and shell completion generation.
 
 **No Go release has been published.** This build is not a drop-in replacement
 for [the published Python v0.6.0 release](https://github.com/natori-hrj/vintar/tree/v0.6.0).
-`sqli verify`, `materialize-case`, and `materialize-post-json-case`
-are unavailable.
+`sqli verify` and `materialize-post-json-case` are unavailable.
 
 ## Build from a checkout
 
@@ -101,6 +100,16 @@ not authenticated measurements; the case hash binds them to case bytes and
 does not establish how the observations were obtained. Exit codes are `0` for
 pass, `1` for fail, `3` for inconclusive, `2` for a rejected input or I/O
 failure, and `130` for interruption.
+
+## Materialize a reviewed case offline
+
+`materialize-case` consumes the current spec, draft bundle, answers, and
+`review-draft` output together with an explicit TOML config. It revalidates the
+complete review chain and writes an inert Case Schema v1 TOML file without
+performing network access. Run `vintar materialize-case --help` for the required
+paths. Existing identical output is reused; different existing content is not
+overwritten. If a concurrent publication is still finishing, retry once it
+has completed.
 
 ## Inspect one HTTP response
 

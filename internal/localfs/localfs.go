@@ -14,9 +14,10 @@ import (
 )
 
 var (
-	errPath   = errors.New("expected a safe path relative to the workspace")
-	errInput  = errors.New("cannot read a bounded regular file")
-	errAccess = errors.New("workspace context and root are required")
+	errPath     = errors.New("expected a safe path relative to the workspace")
+	errInput    = errors.New("cannot read a bounded regular file")
+	errTooLarge = fmt.Errorf("%w: size exceeds the read limit", errInput)
+	errAccess   = errors.New("workspace context and root are required")
 )
 
 // ErrReadIO identifies an operational failure while reading an offline input.
@@ -53,6 +54,16 @@ func filePath(raw string) (string, error) {
 		return "", errPath
 	}
 	return name, nil
+}
+
+// FileLabel returns the normalized slash-separated workspace-relative label
+// used by Input.Label, without requiring the file to exist.
+func FileLabel(raw string) (string, error) {
+	name, err := filePath(raw)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(name), nil
 }
 
 // OpenDir opens an existing directory without accepting linked components.
@@ -150,8 +161,11 @@ func ReadFile(ctx context.Context, root *os.Root, path string, limit int64) (Inp
 	if err != nil {
 		return Input{}, inputReadError(err)
 	}
-	if !before.Mode().IsRegular() || !ordinary(before) || before.Size() > limit {
+	if !before.Mode().IsRegular() || !ordinary(before) {
 		return Input{}, errInput
+	}
+	if before.Size() > limit {
+		return Input{}, errTooLarge
 	}
 	f, err := parent.OpenFile(leaf, readFlags, 0)
 	if err != nil {

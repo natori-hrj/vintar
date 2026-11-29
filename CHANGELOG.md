@@ -12,8 +12,11 @@
   preserved on its historical branch and remains paused.
 - `discover` now publishes a single versioned `drafts.json` bundle. Regenerate
   old drafts and select the input explicitly with `review-draft --input-id`.
-  Public `verify`, `sqli verify`, and both case-materialization commands remain
-  unavailable; C5/C7 compatibility work is suspended.
+- `materialize-case` revalidates current review artifacts and writes a
+  non-executing GET/query Case Schema v1 TOML file from an explicit config.
+- `verify` evaluates saved observations offline. `sqli verify` and
+  `materialize-post-json-case` remain unavailable; C5/C7 compatibility work is
+  suspended.
 - Record the approved compatibility exceptions: refuse concealed symlink
   traversal in draft destinations and bound POST operation-definition digest
   work across each command. The separate review baseline body limit remains
