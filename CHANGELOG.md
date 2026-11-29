@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.1] - 2026-11-30
+
+- Update the README, changelog, and distribution guide for the published Go
+  module and its version-qualified installation command.
+- Mark Python implementation, SQLi evaluation, and pytest procedures as
+  historical v0.6.0 records that are not runnable from the current Go tree.
+- Clarify which migration-phase and proposed-design documents do not describe
+  current v0.7.x runtime behavior.
+
 ## [0.7.0] - 2026-11-30
 
 - Make Go the active build and test implementation. Retire Python source,

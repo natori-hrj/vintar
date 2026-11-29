@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const version = "Vintar v0.7.0"
+const version = "Vintar v0.7.1"
 
 type failure string
 
