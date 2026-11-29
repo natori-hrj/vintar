@@ -3,9 +3,25 @@ package execution
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"time"
 )
+
+var (
+	// ErrBatchDeadline distinguishes the shared execution deadline from a
+	// per-request timeout while preserving errors.Is(context.DeadlineExceeded).
+	ErrBatchDeadline = errors.New("execution batch deadline exceeded")
+	// ErrRequestTimeout identifies the governor's per-request timeout.
+	ErrRequestTimeout = errors.New("execution request timeout")
+)
+
+func governedContextError(err, deadlineKind error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("%w: %w", deadlineKind, context.DeadlineExceeded)
+	}
+	return err
+}
 
 // Governor applies an already approved resource envelope to sequential
 // operations. It has no knowledge of cases, credentials, or transport.
@@ -65,10 +81,10 @@ func (g *Governor) Run(ctx context.Context, work func(context.Context, int64) (s
 	case g.queue <- struct{}{}:
 		defer func() { <-g.queue }()
 	case <-batch.Done():
-		return batch.Err()
+		return governedContextError(batch.Err(), ErrBatchDeadline)
 	}
 	if err := batch.Err(); err != nil {
-		return err
+		return governedContextError(err, ErrBatchDeadline)
 	}
 	if g.stopped || g.remaining == 0 {
 		return errors.New("execution is stopped or request budget is exhausted")
@@ -79,11 +95,13 @@ func (g *Governor) Run(ctx context.Context, work func(context.Context, int64) (s
 		select {
 		case <-timer.C:
 		case <-batch.Done():
-			return batch.Err()
+			return governedContextError(batch.Err(), ErrBatchDeadline)
 		}
 	}
 	request, cancelRequest := context.WithTimeout(batch, g.limits.Timeout)
 	defer cancelRequest()
+	batchDeadline, _ := batch.Deadline()
+	requestDeadline, _ := request.Deadline()
 	if err := request.Err(); err != nil {
 		return err
 	}
@@ -92,7 +110,11 @@ func (g *Governor) Run(ctx context.Context, work func(context.Context, int64) (s
 	stop, err := work(request, g.limits.MaxResponseSize)
 	if contextErr := request.Err(); contextErr != nil {
 		g.stopped = true
-		return contextErr
+		deadlineKind := ErrBatchDeadline
+		if requestDeadline.Before(batchDeadline) {
+			deadlineKind = ErrRequestTimeout
+		}
+		return governedContextError(contextErr, deadlineKind)
 	}
 	g.stopped = stop || err != nil
 	if err != nil {

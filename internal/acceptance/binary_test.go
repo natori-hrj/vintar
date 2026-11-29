@@ -197,6 +197,7 @@ func TestProductBinary(t *testing.T) {
 		{"send-help", []string{"http", "send", "--help"}, 0, []string{"METHOD URL", "-timeout", "-header"}},
 		{"discover-help", []string{"discover", "--help"}, 0, []string{"-spec", "-output", "-drafts-dir"}},
 		{"verify-help", []string{"verify", "--help"}, 0, []string{"-cases", "-observations", "-authorized", "saved"}},
+		{"sqli-help", []string{"sqli", "verify", "--help"}, 0, []string{"-cases", "-authorized", "-max-requests", "-time-deadline"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := runProduct(t, binary, t.TempDir(), tc.args...)
@@ -208,7 +209,7 @@ func TestProductBinary(t *testing.T) {
 					t.Errorf("help stdout missing %q: %q", word, got.stdout)
 				}
 			}
-			for _, excluded := range []string{"sqli", "materialize-post-json-case", "install-completion"} {
+			for _, excluded := range []string{"materialize-post-json-case", "install-completion"} {
 				if strings.Contains(got.stdout, excluded) {
 					t.Errorf("help advertised unavailable functionality: %q", got.stdout)
 				}
@@ -261,7 +262,6 @@ func TestProductBinary(t *testing.T) {
 
 	// Suspended and unavailable commands have no parser or dispatch route.
 	for _, args := range [][]string{
-		{"sqli", "verify", "--help"},
 		{"materialize-post-json-case", "--help"},
 	} {
 		t.Run(args[0]+"-unavailable", func(t *testing.T) {

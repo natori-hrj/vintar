@@ -90,7 +90,7 @@ func TestGovernorDeadlineBoundsWork(t *testing.T) {
 		<-ctx.Done()
 		return false, ctx.Err()
 	}
-	if err := g.Run(t.Context(), work); !errors.Is(err, context.DeadlineExceeded) {
+	if err := g.Run(t.Context(), work); !errors.Is(err, context.DeadlineExceeded) || !errors.Is(err, ErrBatchDeadline) {
 		t.Fatalf("deadline: %v", err)
 	}
 }

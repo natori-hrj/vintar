@@ -6,7 +6,7 @@ inspection command and shell completion generation.
 
 **No Go release has been published.** This build is not a drop-in replacement
 for [the published Python v0.6.0 release](https://github.com/natori-hrj/vintar/tree/v0.6.0).
-`sqli verify` and `materialize-post-json-case` are unavailable.
+`materialize-post-json-case` is unavailable.
 
 ## Build from a checkout
 
