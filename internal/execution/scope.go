@@ -18,6 +18,20 @@ type Origin struct {
 	port   uint16
 }
 
+// ParseLoopbackOrigin accepts only the two literal loopback addresses. Host
+// names, alternate IPv4 spellings, zones, and addresses resolved by DNS do
+// not cross the active verification boundary.
+func ParseLoopbackOrigin(raw string) (Origin, error) {
+	origin, err := ParseTrustedOrigin(raw)
+	if err != nil {
+		return Origin{}, errors.New("invalid loopback origin")
+	}
+	if origin.host != "127.0.0.1" && origin.host != "::1" {
+		return Origin{}, errors.New("origin is not exact loopback")
+	}
+	return origin, nil
+}
+
 func ParseTrustedOrigin(raw string) (Origin, error) {
 	origin, err := httpurl.ParseOrigin(raw)
 	if err != nil {

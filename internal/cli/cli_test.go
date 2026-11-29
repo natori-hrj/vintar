@@ -28,7 +28,7 @@ func TestRunFailuresAreClassifiedAndRedacted(t *testing.T) {
 		{"empty selection", []string{"discover", "-spec", secret, "-output", "out.json", "-selection="}, "usage"},
 		{"exclusive output modes", []string{"discover", "-spec", secret, "-output", "out.json", "-drafts-dir", "drafts"}, "usage"},
 		{"missing verify authorization", []string{"verify", "-cases", secret, "-observations", "saved.json"}, "usage"},
-		{"still unavailable", []string{"sqli", "verify", "--help"}, "unavailable"},
+		{"missing active authorization", []string{"sqli", "verify", "--cases", secret}, "usage"},
 		{"invalid duration", []string{"http", "send", "--timeout", secret, "GET", target}, "usage"},
 		{"duration bound", []string{"http", "send", "--timeout", "61s", "GET", target}, "input"},
 		{"methods are literal", []string{"http", "send", "poſt", target}, "input"},
