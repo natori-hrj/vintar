@@ -110,6 +110,10 @@ func (d *Document) Inventory(ctx context.Context) (Inventory, error) {
 		if err != nil {
 			return Inventory{}, err
 		}
+		// Resolving a cached reference still leaves a field scan for this path.
+		if !resolver.chargeWork(len(pathItem)) {
+			return Inventory{}, errInventoryInput
+		}
 		for key := range pathItem {
 			if !slices.Contains(methods[:], key) && !slices.Contains([]string{"summary", "description", "servers", "parameters"}, key) && !strings.HasPrefix(key, "x-") {
 				if !resolver.hold(pathDefinition, key, "Unsupported path item field. Review it separately.") {
