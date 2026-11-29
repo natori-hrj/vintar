@@ -6,7 +6,7 @@ inspection command and shell completion generation.
 
 **No Go release has been published.** This build is not a drop-in replacement
 for [the published Python v0.6.0 release](https://github.com/natori-hrj/vintar/tree/v0.6.0).
-`verify`, `sqli verify`, `materialize-case`, and `materialize-post-json-case`
+`sqli verify`, `materialize-case`, and `materialize-post-json-case`
 are unavailable.
 
 ## Build from a checkout
@@ -66,6 +66,41 @@ for the three artifact formats, versions, and provenance.
 `inventory-post-json` and `review-post-json` remain available as offline
 commands. Use their `--help` for flags. Compatibility remediation for these
 commands is suspended, and older artifacts are not guaranteed to be accepted.
+
+## Evaluate saved observations offline
+
+```sh
+vintar verify --cases cases --observations saved.json --authorized
+```
+
+Both paths are relative to the workspace. `--cases` selects one TOML file or
+the `.toml` files directly inside a directory. The observation file is a JSON
+object with `schema_version: 1` and `cases`, an array with one entry per
+selected case. Each entry has `case_id`, `case_sha256` (lowercase hex SHA-256
+of the exact TOML file bytes), and exactly one non-null `boolean`, `time`, or
+`error` object matching the case's check. The per-check objects use the
+case-sensitive JSON fields of [`decision.BooleanInput`, `decision.TimeInput`,
+and `decision.ErrorInput`](internal/decision/types.go): explicit JSON tags
+where defined, and Go field names elsewhere. Record `RequestCount` for Boolean
+and Time inputs. Include every field of each Boolean observation, recorded
+confirmation, and completed timing predicate object, even when its value is
+zero or false. An Error response must record `StatusCode`, `Truncated`, and
+`Matches`; use an explicit empty array if no signature matched, rather than
+omitting `Matches` or using `null`. A recorded terminal failure has no response
+to assess.
+Saved observations are limited to 1 MiB. The sum of the selected case budgets
+must fit the default ceiling of 48 requests and any lower v2 policy ceiling.
+
+Set the trusted `VINTAR_TARGET_ORIGIN` to the origin declared by the selected
+cases. Case v1 also requires a matching trusted `VINTAR_ALLOWED_ORIGIN`;
+case v2 requires matching approvals in `VINTAR_RUNTIME_POLICY_JSON` or
+`VINTAR_RUNTIME_POLICY_FILE` (inline takes precedence). `verify` does not
+resolve credentials or make requests. It emits one batch v1 JSON report on
+stdout and an evidence notice on stderr. The observations are operator-supplied,
+not authenticated measurements; the case hash binds them to case bytes and
+does not establish how the observations were obtained. Exit codes are `0` for
+pass, `1` for fail, `3` for inconclusive, `2` for a rejected input or I/O
+failure, and `130` for interruption.
 
 ## Inspect one HTTP response
 

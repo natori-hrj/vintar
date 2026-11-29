@@ -82,6 +82,11 @@ type invocation struct {
 
 func runProduct(t *testing.T, binary, cwd string, args ...string) invocation {
 	t.Helper()
+	return runProductWithEnv(t, binary, cwd, nil, args...)
+}
+
+func runProductWithEnv(t *testing.T, binary, cwd string, env []string, args ...string) invocation {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
@@ -98,6 +103,7 @@ func runProduct(t *testing.T, binary, cwd string, args ...string) invocation {
 		}
 	}
 	cmd.Env = append(cmd.Env, "HOME="+cwd, "USERPROFILE="+cwd)
+	cmd.Env = append(cmd.Env, env...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	err := cmd.Run()
@@ -121,6 +127,7 @@ func TestProductBinary(t *testing.T) {
 	t.Logf("product binary: %s (%s/%s, test toolchain %s)", binary, runtime.GOOS, runtime.GOARCH, runtime.Version())
 
 	t.Run("discover-offline", func(t *testing.T) { checkProductDiscovery(t, root, binary) })
+	t.Run("verify-offline", func(t *testing.T) { checkOfflineVerify(t, root, binary) })
 	t.Run("discover-limits", func(t *testing.T) { checkDiscoveryLimits(t, binary) })
 	t.Run("review-draft-offline", func(t *testing.T) { checkReviewDraftCLI(t, root, binary) })
 	t.Run("offline-artifact-schemas", func(t *testing.T) { checkOfflineArtifactSchemas(t, root, binary) })
@@ -183,11 +190,12 @@ func TestProductBinary(t *testing.T) {
 	}{
 		{"root-help", []string{"--help"}, 0, []string{
 			"version", "http", "discover", "inventory-post-json",
-			"review-draft", "review-post-json", "completion",
+			"review-draft", "review-post-json", "completion", "verify",
 		}},
 		{"http-help", []string{"http", "--help"}, 0, []string{"send"}},
 		{"send-help", []string{"http", "send", "--help"}, 0, []string{"METHOD URL", "-timeout", "-header"}},
 		{"discover-help", []string{"discover", "--help"}, 0, []string{"-spec", "-output", "-drafts-dir"}},
+		{"verify-help", []string{"verify", "--help"}, 0, []string{"-cases", "-observations", "-authorized", "saved"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := runProduct(t, binary, t.TempDir(), tc.args...)
@@ -199,7 +207,7 @@ func TestProductBinary(t *testing.T) {
 					t.Errorf("help stdout missing %q: %q", word, got.stdout)
 				}
 			}
-			for _, excluded := range []string{"verify", "sqli", "materialize", "install-completion"} {
+			for _, excluded := range []string{"sqli", "materialize", "install-completion"} {
 				if strings.Contains(got.stdout, excluded) {
 					t.Errorf("help advertised unavailable functionality: %q", got.stdout)
 				}
@@ -252,7 +260,6 @@ func TestProductBinary(t *testing.T) {
 
 	// Suspended and unavailable commands have no parser or dispatch route.
 	for _, args := range [][]string{
-		{"verify", "--help"},
 		{"sqli", "verify", "--help"},
 		{"materialize-case", "--help"},
 		{"materialize-post-json-case", "--help"},

@@ -339,6 +339,13 @@ type ApprovalRequest struct {
 	Origin                                                                         Origin
 }
 
+// CheckOfflineApproval checks the same policy tuple as Authorize without
+// resolving credentials or constructing a request.
+func (p *RuntimePolicy) CheckOfflineApproval(request ApprovalRequest, now time.Time) error {
+	_, err := p.authorizedSource(request, now)
+	return err
+}
+
 // Authorize intersects the exact request with trusted policy before reading a
 // credential. Only the approved source is consulted, and at most once.
 func (p *RuntimePolicy) Authorize(request ApprovalRequest, now time.Time, lookup func(string) (string, bool)) (Credential, error) {

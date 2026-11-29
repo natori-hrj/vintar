@@ -3,6 +3,7 @@
 package casefile
 
 import (
+	"crypto/sha256"
 	"errors"
 	"unicode/utf8"
 
@@ -42,6 +43,7 @@ const (
 )
 
 type Case struct {
+	SourceSHA256    [sha256.Size]byte // Digest of the exact bytes validated by Parse.
 	Version         Version
 	ID              string
 	IdentityID      *string // nil for v1
@@ -157,5 +159,10 @@ func Parse(data []byte) (Case, error) {
 		// Decoder diagnostics can contain untrusted keys and source text.
 		return Case{}, errors.New("invalid case TOML")
 	}
-	return validate(root)
+	c, err := validate(root)
+	if err != nil {
+		return Case{}, err
+	}
+	c.SourceSHA256 = sha256.Sum256(data)
+	return c, nil
 }

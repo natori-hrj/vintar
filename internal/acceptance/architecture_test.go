@@ -87,7 +87,7 @@ func checkProductImports(t *testing.T, path string, imports []string) {
 	// Edges allowed by the foundation layering, not edges that are required.
 	allowed := map[string][]string{
 		"cmd/vintar":          {"internal/cli"},
-		"internal/cli":        {"internal/casefile", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
+		"internal/cli":        {"internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
 		"internal/casefile":   {"internal/httpurl", "internal/localfs", "internal/strictjson"},
 		"internal/decision":   nil,
 		"internal/discovery":  {"internal/strictjson"},
