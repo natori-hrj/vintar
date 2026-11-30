@@ -2,9 +2,8 @@
 
 Vintar follows the same primary distribution pattern as Trivy: tagged GitHub
 Releases provide platform archives, checksums, an SBOM, Sigstore bundles, and
-build provenance. The existing `v0.7.2` release predates this workflow and
-remains source/module-only. The first later tag containing this workflow is the
-first binary release.
+build provenance. Version `v0.7.3` is the first binary release; older Go
+releases remain source/module-only.
 
 ## Install a tagged binary
 
@@ -17,7 +16,7 @@ Use an explicit tag for CI and other reproducible installations:
 
 ```sh
 curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
-  | sh -s -- -b ./bin TAG
+  | sh -s -- -b ./bin v0.7.3
 ./bin/vintar version
 ```
 

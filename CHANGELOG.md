@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.3] - 2026-11-30
 
 - Add Trivy-style GitHub Release distribution with cross-platform archives,
   SHA-256 checksums, CycloneDX SBOMs, keyless Sigstore bundles, and GitHub
