@@ -56,8 +56,10 @@ Matching text and filenames are withheld because either can carry secrets.
 
 Starting with v0.7.3, a final tagged release runs the full CI gate and then
 publishes signed archives, checksums, a CycloneDX SBOM, and GitHub build
-provenance. Cross-builds do not establish native-platform acceptance; hosted
-native validation outside Linux/amd64 remains deferred. The
+provenance. Tags containing the package adapters additionally publish signed
+deb/rpm packages and a non-root linux/amd64 and linux/arm64 GHCR image with an
+OCI SBOM and provenance. Cross-builds do not establish native-platform
+acceptance; hosted native validation outside Linux/amd64 remains deferred. The
 [distribution guide](distribution.md) records the installation and
 verification paths and current target status.
 The previous

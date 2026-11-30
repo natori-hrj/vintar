@@ -27,6 +27,17 @@ Use an explicit tag in automation. See the [distribution guide](docs/distributio
 for archive names, manual checksum and Sigstore verification, provenance, and
 the current platform validation status.
 
+Homebrew users can install from the official tap:
+
+```sh
+brew install natori-hrj/tap/vintar
+```
+
+Starting with the next tagged release, signed Debian and RPM packages and a
+multi-platform GHCR image are published from the same verified build. See the
+[distribution guide](docs/distribution.md#package-manager-installation) for
+package commands and container verification.
+
 ## Build from a checkout
 
 Use Go 1.26.0 or newer. The build and tests do not require Python or uv.

@@ -33,8 +33,16 @@ jobs:
         shell: bash
         run: bash scripts/test_install.sh
 
-      - name: Validate the GoReleaser configuration
+      - name: Test the non-root container image
+        shell: bash
+        run: bash scripts/test_container.sh
+
+      - name: Build the release archives and Linux packages
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: v2.20.3
-          args: check
+          args: release --snapshot --clean --skip=sign,docker --timeout 10m
+
+      - name: Verify the snapshot packages
+        shell: bash
+        run: bash scripts/test_release_packages.sh

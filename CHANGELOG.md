@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+
+- Add signed amd64 and arm64 Debian and RPM packages to GitHub Releases.
+- Publish a non-root linux/amd64 and linux/arm64 container image to GHCR with
+  OCI SBOM, keyless Cosign signatures, and GitHub build provenance.
+- Add an official Homebrew tap that follows signed Vintar release archives.
+
 ## [0.7.3] - 2026-11-30
 
 - Add Trivy-style GitHub Release distribution with cross-platform archives,
