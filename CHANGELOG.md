@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.7.2] - 2026-11-30
+
+- Document the authorized loopback-only `sqli verify` entry point, including
+  its reviewed-case, runtime-policy, credential, and execution-limit boundary.
+- Reconcile the CI and Go redesign guides with the published source/module
+  release and the remaining native-platform and prebuilt-archive deferrals.
+- Retire obsolete Python dependency and implementation pull requests from the
+  active Go development queue.
+
 ## [0.7.1] - 2026-11-30
 
 - Update the README, changelog, and distribution guide for the published Go
