@@ -44,6 +44,60 @@ archives:
       - goos: windows
         formats: [zip]
 
+nfpms:
+  - id: linux-packages
+    package_name: vintar
+    ids:
+      - vintar
+    formats:
+      - deb
+      - rpm
+    file_name_template: >-
+      {{ .PackageName }}_{{ .Version }}_Linux-
+      {{- if eq .Arch "amd64" }}64bit
+      {{- else if eq .Arch "arm64" }}ARM64
+      {{- else }}{{ .Arch }}{{ end -}}
+      {{ .ConventionalExtension }}
+    vendor: Vintar
+    homepage: https://github.com/natori-hrj/vintar
+    maintainer: natori-hrj <natori-hrj@users.noreply.github.com>
+    description: Local OpenAPI inventory and reviewed security verification CLI
+    license: Apache-2.0
+    bindir: /usr/bin
+    section: utils
+    priority: optional
+    mtime: "{{ .CommitDate }}"
+    contents:
+      - src: LICENSE
+        dst: /usr/share/doc/vintar/LICENSE
+      - src: README.md
+        dst: /usr/share/doc/vintar/README.md
+
+dockers_v2:
+  - id: ghcr
+    images:
+      - ghcr.io/natori-hrj/vintar
+    dockerfile: Dockerfile
+    tags:
+      - "v{{ .Version }}"
+      - "v{{ .Major }}.{{ .Minor }}"
+      - "v{{ .Major }}"
+      - latest
+    platforms:
+      - linux/amd64
+      - linux/arm64
+    sbom: true
+    annotations:
+      "index,manifest:org.opencontainers.image.title": Vintar
+      "index,manifest:org.opencontainers.image.description": Local OpenAPI inventory and reviewed security verification CLI
+      "index,manifest:org.opencontainers.image.source": https://github.com/natori-hrj/vintar
+      "index,manifest:org.opencontainers.image.url": https://github.com/natori-hrj/vintar
+      "index,manifest:org.opencontainers.image.documentation": https://github.com/natori-hrj/vintar/blob/main/docs/distribution.md
+      "index,manifest:org.opencontainers.image.licenses": Apache-2.0
+      "index,manifest:org.opencontainers.image.revision": "{{ .FullCommit }}"
+      "index,manifest:org.opencontainers.image.version": "{{ .Version }}"
+      "index,manifest:org.opencontainers.image.created": "{{ .Date }}"
+
 checksum:
   name_template: "{{ .ProjectName }}_{{ .Version }}_checksums.txt"
 
@@ -58,6 +112,15 @@ signs:
       - sign-blob
       - "--bundle=${signature}"
       - "${artifact}"
+      - --yes
+    artifacts: all
+    output: true
+
+docker_signs:
+  - cmd: cosign
+    args:
+      - sign
+      - "${artifact}@${digest}"
       - --yes
     artifacts: all
     output: true
