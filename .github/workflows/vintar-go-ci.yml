@@ -28,3 +28,13 @@ jobs:
       - name: Verify Go toolchains and run Go CI
         shell: bash
         run: bash scripts/run_go_ci.sh
+
+      - name: Test the verified binary installer
+        shell: bash
+        run: bash scripts/test_install.sh
+
+      - name: Validate the GoReleaser configuration
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
+        with:
+          version: v2.20.3
+          args: check

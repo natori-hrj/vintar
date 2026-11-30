@@ -54,11 +54,12 @@ Matching text and filenames are withheld because either can carry secrets.
 
 ## Release boundary
 
-The v0.7.2 source/module release is published without prebuilt archives.
-Cross-builds do not establish native-platform acceptance; hosted native
-validation outside Linux/amd64 and prebuilt archive distribution remain
-deferred. The [distribution guide](migration/v0.7.0-go-distribution.md)
-records the current installation path, target status, and historical
-rehearsal boundary. The previous
+The v0.7.2 source/module release is published without prebuilt archives. The
+next tagged release runs the full CI gate and then publishes signed archives,
+checksums, a CycloneDX SBOM, and GitHub build provenance. Cross-builds do not
+establish native-platform acceptance; hosted native validation outside
+Linux/amd64 remains deferred. The [distribution guide](distribution.md)
+records the installation and verification paths and current target status.
+The previous
 [Python CI guide](https://github.com/natori-hrj/vintar/blob/v0.6.0/docs/ci-integration.md)
 applies only to the historical release.

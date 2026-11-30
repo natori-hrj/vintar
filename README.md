@@ -15,6 +15,20 @@ Install the released module with Go 1.26.0 or newer:
 CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.7.2
 ```
 
+The v0.7.2 release is source/module-only. Starting with the next tagged
+release, Vintar will also publish checksum-verified binaries using the same
+GitHub Release pattern as Trivy. Install an explicit asset-bearing tag without
+a Go toolchain with:
+
+```sh
+curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
+  | sh -s -- -b ./bin TAG
+```
+
+Use an explicit tag in automation. See the [distribution guide](docs/distribution.md)
+for archive names, manual checksum and Sigstore verification, provenance, and
+the current platform validation status.
+
 ## Build from a checkout
 
 Use Go 1.26.0 or newer. The build and tests do not require Python or uv.
@@ -29,7 +43,7 @@ vintar --help
 
 `vintar version` reports `Vintar v0.7.2`. To identify
 the actual checkout used for a build, see the
-[distribution guide](docs/migration/v0.7.0-go-distribution.md).
+[distribution guide](docs/distribution.md).
 
 ## Review a local OpenAPI specification
 
