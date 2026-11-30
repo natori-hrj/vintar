@@ -216,6 +216,7 @@ func TestPublishedSchemas(t *testing.T) {
 				GeneratorVersion  int    `json:"generator_version"`
 				SpecSHA256        string `json:"spec_sha256"`
 				DraftBundleSHA256 string `json:"draft_bundle_sha256"`
+				ReviewSHA256      string `json:"review_sha256"`
 				InputID           string `json:"input_id"`
 			} `json:"review"`
 			Cases []struct {
@@ -230,7 +231,8 @@ func TestPublishedSchemas(t *testing.T) {
 			manifest.SchemaVersion != 1 || manifest.ReportType != "get_query_case_generation" || manifest.GeneratorVersion != 1 ||
 			manifest.Review.SchemaVersion != 2 || manifest.Review.ReportType != "discovery_draft_review" ||
 			manifest.Review.GeneratorVersion != 1 || len(manifest.Review.SpecSHA256) != 64 ||
-			len(manifest.Review.DraftBundleSHA256) != 64 || manifest.Review.InputID == "" || len(manifest.Cases) != 3 {
+			len(manifest.Review.DraftBundleSHA256) != 64 || len(manifest.Review.ReviewSHA256) != 64 ||
+			manifest.Review.InputID == "" || len(manifest.Cases) != 3 {
 			t.Fatalf("invalid generation manifest: %+v, %v", manifest, err)
 		}
 		base := "tests/golden/generation/get-query/"
@@ -254,7 +256,14 @@ func TestPublishedSchemas(t *testing.T) {
 			DraftBundleSHA256 string `json:"draft_bundle_sha256"`
 			InputID           string `json:"input_id"`
 		}
-		if err := json.Unmarshal(review, &reviewProvenance); err != nil || reviewProvenance != manifest.Review {
+		reviewSHA256 := fmt.Sprintf("%x", sha256.Sum256(regenerated))
+		if err := json.Unmarshal(review, &reviewProvenance); err != nil ||
+			reviewProvenance.SchemaVersion != manifest.Review.SchemaVersion ||
+			reviewProvenance.ReportType != manifest.Review.ReportType ||
+			reviewProvenance.GeneratorVersion != manifest.Review.GeneratorVersion ||
+			reviewProvenance.SpecSHA256 != manifest.Review.SpecSHA256 ||
+			reviewProvenance.DraftBundleSHA256 != manifest.Review.DraftBundleSHA256 ||
+			reviewProvenance.InputID != manifest.Review.InputID || reviewSHA256 != manifest.Review.ReviewSHA256 {
 			t.Fatalf("manifest review provenance differs from review: %+v, %v", reviewProvenance, err)
 		}
 		var config map[string]any

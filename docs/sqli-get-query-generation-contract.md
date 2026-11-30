@@ -45,8 +45,10 @@ The replayable acceptance input chain consists of
 [`openapi.json`](../tests/golden/generation/get-query/openapi.json),
 [`draft-v2.json`](../tests/golden/generation/get-query/draft-v2.json),
 [`answers-v1.json`](../tests/golden/generation/get-query/answers-v1.json), and
-[`review-v2.json`](../tests/golden/generation/get-query/review-v2.json). The review
-must regenerate byte-for-byte from the first three inputs.
+[`review-v2.json`](../tests/golden/generation/get-query/review-v2.json). The canonical
+JSON of the supplied review must equal the canonical JSON of the report regenerated
+from the first three inputs. JSON whitespace and object key order do not affect
+equality.
 
 Before producing any output, the generator performs the same current-document checks
 as `materialize-case`:
@@ -125,10 +127,14 @@ the result.
 Cases are published in the unit order above. Their manifest entries use that same
 order and record case ID, check type, full generation-unit SHA-256, file name, and the
 lowercase SHA-256 of the exact TOML bytes, together with the review report's
-schema/generator versions, `spec_sha256`, `draft_bundle_sha256`, and `input_id`. The manifest is compact UTF-8
-JSON with the root order `schema_version`, `report_type`, `generator_version`,
-`review`, `cases`; review order `schema_version`, `report_type`, `generator_version`,
-`spec_sha256`, `draft_bundle_sha256`, `input_id`; and entry order `id`, `type`,
+schema/generator versions, `spec_sha256`, `draft_bundle_sha256`, `input_id`, and
+`review_sha256`. The review digest is the lowercase SHA-256 of the exact regenerated
+`review-draft` bytes, so it binds the complete parameter decisions, value digests,
+sources, expected verdict, and operation source without depending on formatting in
+the supplied review file. The manifest is compact UTF-8 JSON with the root order
+`schema_version`, `report_type`, `generator_version`, `review`, `cases`; review order
+`schema_version`, `report_type`, `generator_version`, `spec_sha256`,
+`draft_bundle_sha256`, `review_sha256`, `input_id`; and entry order `id`, `type`,
 `unit_sha256`, `file`, `sha256`. Its fixed name is `manifest-v1.json` and it has one
 final LF.
 
