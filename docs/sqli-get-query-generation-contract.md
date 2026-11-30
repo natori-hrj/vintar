@@ -1,0 +1,162 @@
+# GET/query Case Schema v2 generation contract
+
+Contract version 1 defines the offline boundary between `discover` / `review-draft`
+artifacts and generated SQLi Case Schema v2 files. It is the contract for the
+downstream profile, materializer, CLI, and end-to-end work; the generator command
+itself is not introduced by this issue.
+
+## Trust boundary
+
+Generation is an offline transformation, not an authorization decision. A generated
+case is inert input. `vintar sqli verify` may execute it only after the existing
+`--authorized`, loopback, trusted-origin, and runtime-policy checks all pass. The
+runtime policy remains independently managed and is never generated from a case or
+from discovery artifacts.
+
+The operator must review target selection, every retained baseline value, expected
+verdict, symbolic `identity_id`, environment class, and operation behavior. A GET
+method is not by itself evidence that an application has no side effects. Generation
+requires the configuration to attest both `side_effect = "read_only"` with
+`side_effect_confirmed = true` and
+`synthetic_non_secret_values_confirmed = true`; missing, false, or unknown values are
+rejected. Credential values, credential source names, cookies, authorization headers,
+and other secrets are not valid inputs. Diagnostics identify a field or artifact,
+never a supplied value.
+
+## Inputs and revalidation
+
+A generation request contains these bounded local inputs:
+
+1. the exact OpenAPI 3.0 or 3.1 document bytes and workspace-relative source label;
+2. one current `discovery_draft_bundle` schema v2 artifact;
+3. the schema v1 answers used by `review-draft`;
+4. one current `discovery_draft_review` schema v2 report; and
+5. a closed generation configuration with `config_version = 1`.
+
+The configuration supplies one reviewed `input_id`, a symbolic `identity_id`, an
+environment class, a versioned probe-profile identifier, one or more requested check
+types, the absolute target URL and origin, and `replace` or `append` injection mode.
+The complete acceptance configuration is
+[`config-v1.toml`](../tests/golden/generation/get-query/config-v1.toml). Unknown keys,
+duplicate checks, unknown profile versions, and values outside the Case Schema v2
+bounds are rejected.
+
+The replayable acceptance input chain consists of
+[`openapi.json`](../tests/golden/generation/get-query/openapi.json),
+[`draft-v2.json`](../tests/golden/generation/get-query/draft-v2.json),
+[`answers-v1.json`](../tests/golden/generation/get-query/answers-v1.json), and
+[`review-v2.json`](../tests/golden/generation/get-query/review-v2.json). The review
+must regenerate byte-for-byte from the first three inputs.
+
+Before producing any output, the generator performs the same current-document checks
+as `materialize-case`:
+
+- parse the OpenAPI document without network reference resolution;
+- rebuild the inventory and require the draft source, generator version,
+  `spec_sha256`, operations, parameters, selection, and order to match;
+- regenerate `review-draft` from the exact draft and answers and require canonical
+  equality with the supplied review report;
+- require the selected input to be a retained, resolved scalar query parameter of a
+  literal GET operation, and require every other retained query parameter to have a
+  concrete reviewed value; and
+- require the target URL to contain no user info, fragment, or query, to have the
+  configured origin, and to have a byte-preserved path equal to the reviewed OpenAPI
+  path.
+
+The entire request fails before publication if any input is stale, edited,
+unreviewed, omitted at the selected input, has unconfirmed or unknown side effects,
+contains an unsupported check/profile, or cannot produce every requested case. There
+is no partial case set.
+
+## Mapping to Case Schema v2
+
+Each pair of selected input and requested check is one generation unit and produces
+one case. Units are ordered `sqli.boolean`, `sqli.error`, then `sqli.time`; unsupported
+types are rejected rather than sorted after known types.
+
+| Case field | Source |
+| --- | --- |
+| `version` | constant integer `2` |
+| `identity_id` | generation configuration |
+| `expected_verdict` | regenerated review report |
+| `request.method` | constant `GET`, verified against the draft operation |
+| `request.url`, `request.allowed_origin` | validated generation target |
+| `request.params` | regenerated concrete query values in draft order, excluding reviewed optional omissions |
+| `injection.location` | constant `query` |
+| `injection.name` | selected input name |
+| `injection.occurrence` | zero-based position among retained parameters with that name |
+| `injection.mode` | generation configuration |
+| `probes`, `limits` | one complete expansion of the selected versioned profile |
+| `approval.method`, `approval.path` | regenerated literal GET operation |
+| `approval.environment_class` | generation configuration |
+
+Review provenance is a generation gate and manifest fact; it is not added to the GET
+approval table because the published v2 schema is closed. Likewise, the side-effect
+attestation is not execution authority and is not copied into the GET case. The
+symbolic identity never contains a credential or credential locator.
+
+The profile expansion must provide exactly these schema fields:
+
+- Boolean: distinct nonempty `true_payload` and `false_payload`, with
+  `max_requests = 6`;
+- Error: one nonempty `error_payload`, with `max_requests = 4`; and
+- Time: distinct nonempty `delay_payload` and `control_payload`,
+  `expected_delay_seconds` from 0.25 through 2.0, `max_requests = 9`, and a timeout
+  from `expected_delay_seconds + 0.5` through 8.0 seconds.
+
+Every value must also satisfy the current Case Schema v2 parser and published JSON
+Schema. A replacement probe equal to its reviewed baseline is rejected.
+
+## Deterministic identity, bytes, and publication
+
+For each unit, construct the Case Schema v2 logical object without `id`. Encode that
+object with Vintar strict canonical JSON (lexicographically ordered object keys,
+preserved array order and JSON numeric kind), hash those bytes with SHA-256, and set
+`id` to `case-` followed by the first 32 lowercase hexadecimal characters. The file
+name is exactly `<id>.toml`.
+
+The TOML writer uses the field and table order shown by the acceptance cases, UTF-8,
+LF line endings, one final LF, basic strings with deterministic TOML escaping, decimal
+integers for counts, and an explicit decimal point for integral floating-point values.
+Parameters use two-element arrays and retain their regenerated draft order. No time,
+randomness, process path, map iteration order, or ambient environment contributes to
+the result.
+
+Cases are published in the unit order above. Their manifest entries use that same
+order and record case ID, check type, full generation-unit SHA-256, file name, and the
+lowercase SHA-256 of the exact TOML bytes, together with the review report's
+schema/generator versions, `spec_sha256`, `draft_bundle_sha256`, and `input_id`. The manifest is compact UTF-8
+JSON with the root order `schema_version`, `report_type`, `generator_version`,
+`review`, `cases`; review order `schema_version`, `report_type`, `generator_version`,
+`spec_sha256`, `draft_bundle_sha256`, `input_id`; and entry order `id`, `type`,
+`unit_sha256`, `file`, `sha256`. Its fixed name is `manifest-v1.json` and it has one
+final LF.
+
+The requested output is one new directory. The generator renders and validates the
+complete directory in a sibling staging directory, then publishes it with one atomic
+directory rename. An existing directory is reused only when it is a real,
+non-symlink directory containing exactly the expected names and bytes. An existing
+different directory, unsafe link, cancellation, or publication race fails without
+overwriting it or exposing a partial case set.
+
+The acceptance cases are:
+
+- [`case-f127f434cf8f329e424c04bda231935d.toml`](../tests/golden/generation/get-query/case-f127f434cf8f329e424c04bda231935d.toml)
+- [`case-40236dfe7ac25261f95e4268da972145.toml`](../tests/golden/generation/get-query/case-40236dfe7ac25261f95e4268da972145.toml)
+- [`case-598a72af2e7407584ecffa1847b6371d.toml`](../tests/golden/generation/get-query/case-598a72af2e7407584ecffa1847b6371d.toml)
+
+Their exact order, names, byte hashes, and replayable review provenance are fixed by
+[`manifest-v1.json`](../tests/golden/generation/get-query/manifest-v1.json).
+
+They are downstream acceptance vectors, not a recommended SQLi probe profile. Profile
+semantics and payload selection are defined by the profile work that follows this
+contract.
+
+## Compatibility boundary
+
+`materialize-case` remains the legacy single-output Case Schema v1 command and keeps
+its existing config and summary contract. It does not gain identity, approval, batch
+generation, profile selection, or executable-v2 behavior. The new generator accepts
+only the current v2 draft and review artifacts and emits only Case Schema v2 GET/query
+cases. It performs no network execution, POST JSON generation, credential discovery,
+runtime-policy generation, or migration of older artifacts.

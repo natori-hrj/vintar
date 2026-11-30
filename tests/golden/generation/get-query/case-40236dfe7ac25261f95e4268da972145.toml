@@ -1,0 +1,30 @@
+version = 2
+identity_id = "reviewed-user"
+id = "case-40236dfe7ac25261f95e4268da972145"
+type = "sqli.error"
+expected_verdict = "not_detected"
+
+[request]
+method = "GET"
+url = "http://127.0.0.1:8080/items"
+allowed_origin = "http://127.0.0.1:8080"
+params = [["q", "sample"], ["tag", "stable"]]
+
+[injection]
+location = "query"
+name = "q"
+occurrence = 0
+mode = "replace"
+
+[probes]
+error_payload = "error-probe-v1"
+
+[limits]
+max_requests = 4
+requests_per_second = 2.0
+timeout_seconds = 5.0
+
+[approval]
+method = "GET"
+path = "/items"
+environment_class = "isolated_test"

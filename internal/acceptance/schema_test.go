@@ -2,13 +2,18 @@ package acceptance
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/natori-hrj/vintar/internal/casefile"
+	"github.com/natori-hrj/vintar/internal/discovery"
 	"github.com/natori-hrj/vintar/internal/report"
+	"github.com/natori-hrj/vintar/internal/strictjson"
 	"github.com/pelletier/go-toml/v2"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
@@ -198,4 +203,134 @@ func TestPublishedSchemas(t *testing.T) {
 			})
 		}
 	})
+
+	t.Run("get-query-generation-contract", func(t *testing.T) {
+		manifestPath := "tests/golden/generation/get-query/manifest-v1.json"
+		var manifest struct {
+			SchemaVersion    int    `json:"schema_version"`
+			ReportType       string `json:"report_type"`
+			GeneratorVersion int    `json:"generator_version"`
+			Review           struct {
+				SchemaVersion     int    `json:"schema_version"`
+				ReportType        string `json:"report_type"`
+				GeneratorVersion  int    `json:"generator_version"`
+				SpecSHA256        string `json:"spec_sha256"`
+				DraftBundleSHA256 string `json:"draft_bundle_sha256"`
+				InputID           string `json:"input_id"`
+			} `json:"review"`
+			Cases []struct {
+				ID         string `json:"id"`
+				Type       string `json:"type"`
+				UnitSHA256 string `json:"unit_sha256"`
+				File       string `json:"file"`
+				SHA256     string `json:"sha256"`
+			} `json:"cases"`
+		}
+		if err := json.Unmarshal(readFixture(t, root, manifestPath), &manifest); err != nil ||
+			manifest.SchemaVersion != 1 || manifest.ReportType != "get_query_case_generation" || manifest.GeneratorVersion != 1 ||
+			manifest.Review.SchemaVersion != 2 || manifest.Review.ReportType != "discovery_draft_review" ||
+			manifest.Review.GeneratorVersion != 1 || len(manifest.Review.SpecSHA256) != 64 ||
+			len(manifest.Review.DraftBundleSHA256) != 64 || manifest.Review.InputID == "" || len(manifest.Cases) != 3 {
+			t.Fatalf("invalid generation manifest: %+v, %v", manifest, err)
+		}
+		base := "tests/golden/generation/get-query/"
+		spec := readFixture(t, root, base+"openapi.json")
+		draft := readFixture(t, root, base+"draft-v2.json")
+		answers := readFixture(t, root, base+"answers-v1.json")
+		review := readFixture(t, root, base+"review-v2.json")
+		document, err := discovery.ParseDocument(t.Context(), spec, "openapi.json")
+		if err != nil {
+			t.Fatalf("parse acceptance OpenAPI document: %v", err)
+		}
+		regenerated, err := document.ReviewDraft(t.Context(), draft, manifest.Review.InputID, answers)
+		if err != nil || !bytes.Equal(regenerated, review) {
+			t.Fatalf("acceptance review does not regenerate: %v", err)
+		}
+		var reviewProvenance struct {
+			SchemaVersion     int    `json:"schema_version"`
+			ReportType        string `json:"report_type"`
+			GeneratorVersion  int    `json:"generator_version"`
+			SpecSHA256        string `json:"spec_sha256"`
+			DraftBundleSHA256 string `json:"draft_bundle_sha256"`
+			InputID           string `json:"input_id"`
+		}
+		if err := json.Unmarshal(review, &reviewProvenance); err != nil || reviewProvenance != manifest.Review {
+			t.Fatalf("manifest review provenance differs from review: %+v, %v", reviewProvenance, err)
+		}
+		var config map[string]any
+		if err := toml.Unmarshal(readFixture(t, root, base+"config-v1.toml"), &config); err != nil ||
+			config["input_id"] != manifest.Review.InputID {
+			t.Fatalf("generation config does not select the reviewed input: %+v, %v", config, err)
+		}
+		configReview, _ := config["review"].(map[string]any)
+		if config["identity_id"] != "reviewed-user" || config["environment_class"] != "isolated_test" ||
+			configReview["side_effect"] != "read_only" || configReview["side_effect_confirmed"] != true ||
+			configReview["synthetic_non_secret_values_confirmed"] != true {
+			t.Fatalf("generation config lacks required review attestations: %+v", config)
+		}
+		wantTypes := []string{"sqli.boolean", "sqli.error", "sqli.time"}
+		for index, entry := range manifest.Cases {
+			t.Run(entry.Type, func(t *testing.T) {
+				if entry.Type != wantTypes[index] || entry.File != entry.ID+".toml" {
+					t.Fatalf("unstable generation order or file name: %+v", entry)
+				}
+				path := base + entry.File
+				fixture := readFixture(t, root, path)
+				if got := fmt.Sprintf("%x", sha256.Sum256(fixture)); got != entry.SHA256 {
+					t.Fatalf("case digest = %s, manifest has %s", got, entry.SHA256)
+				}
+				parsed, err := casefile.Parse(fixture)
+				if err != nil {
+					t.Fatalf("parse generation example: %v", err)
+				}
+				if parsed.Version != casefile.Version2 || parsed.Request.Method != casefile.GET ||
+					parsed.ID != entry.ID || parsed.Check != casefile.Check(entry.Type) {
+					t.Fatal("generated example has wrong version, method, or check type")
+				}
+				var doc map[string]any
+				if err := toml.Unmarshal(fixture, &doc); err != nil {
+					t.Fatalf("decode TOML %s: %v", path, err)
+				}
+				delete(doc, "id")
+				preserveTOMLFloatKinds(doc)
+				data, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatalf("map case TOML to JSON: %v", err)
+				}
+				canonical, err := strictjson.Canonicalize(data)
+				if err != nil {
+					t.Fatalf("canonicalize generation unit: %v", err)
+				}
+				unitSHA256 := fmt.Sprintf("%x", sha256.Sum256(canonical))
+				if unitSHA256 != entry.UnitSHA256 || entry.ID != "case-"+unitSHA256[:32] {
+					t.Fatalf("generation unit digest or case ID mismatch: %s, %+v", unitSHA256, entry)
+				}
+				doc["id"] = entry.ID
+				if err := schemas[caseSchema].Validate(doc); err != nil {
+					t.Fatalf("validate %s: %v", path, err)
+				}
+			})
+		}
+	})
+}
+
+func preserveTOMLFloatKinds(value any) {
+	switch value := value.(type) {
+	case map[string]any:
+		for key, item := range value {
+			if number, ok := item.(float64); ok {
+				literal := strconv.FormatFloat(number, 'f', -1, 64)
+				if !strings.Contains(literal, ".") {
+					literal += ".0"
+				}
+				value[key] = json.Number(literal)
+				continue
+			}
+			preserveTOMLFloatKinds(item)
+		}
+	case []any:
+		for _, item := range value {
+			preserveTOMLFloatKinds(item)
+		}
+	}
 }

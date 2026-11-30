@@ -1,0 +1,1 @@
+{"report_type":"discovery_draft_bundle","schema_version":2,"generator_version":1,"source":"openapi.json","spec_sha256":"1a5a510feb64b01fa0d66f81c2aee4555f650830333079c5f63ae09540710f7a","operations":[{"method":"GET","path":"/items","query_parameters":[{"name":"q","required":true,"input_id":"input-69993aca1ad6d5b598f82a033468958d"},{"name":"tag","required":false,"input_id":""}]}]}

@@ -1,0 +1,31 @@
+version = 2
+identity_id = "reviewed-user"
+id = "case-f127f434cf8f329e424c04bda231935d"
+type = "sqli.boolean"
+expected_verdict = "not_detected"
+
+[request]
+method = "GET"
+url = "http://127.0.0.1:8080/items"
+allowed_origin = "http://127.0.0.1:8080"
+params = [["q", "sample"], ["tag", "stable"]]
+
+[injection]
+location = "query"
+name = "q"
+occurrence = 0
+mode = "replace"
+
+[probes]
+true_payload = "boolean-true-v1"
+false_payload = "boolean-false-v1"
+
+[limits]
+max_requests = 6
+requests_per_second = 2.0
+timeout_seconds = 5.0
+
+[approval]
+method = "GET"
+path = "/items"
+environment_class = "isolated_test"
