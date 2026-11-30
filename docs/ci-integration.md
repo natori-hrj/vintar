@@ -54,7 +54,7 @@ Matching text and filenames are withheld because either can carry secrets.
 
 ## Release boundary
 
-The v0.7.1 source/module release is published without prebuilt archives.
+The v0.7.2 source/module release is published without prebuilt archives.
 Cross-builds do not establish native-platform acceptance; hosted native
 validation outside Linux/amd64 and prebuilt archive distribution remain
 deferred. The [distribution guide](migration/v0.7.0-go-distribution.md)
