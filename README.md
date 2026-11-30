@@ -108,6 +108,26 @@ does not establish how the observations were obtained. Exit codes are `0` for
 pass, `1` for fail, `3` for inconclusive, `2` for a rejected input or I/O
 failure, and `130` for interruption.
 
+## Execute reviewed SQLi cases against loopback
+
+`sqli verify` is the active verification entry point for an explicitly
+authorized service on an exact IPv4 or IPv6 loopback origin. It accepts only
+executable reviewed Case Schema v2 cases. Every case must bind to the target
+and to an approval in the trusted runtime policy; all selected cases and
+approvals are validated before the first credential is resolved.
+
+```sh
+export VINTAR_TARGET_ORIGIN=http://127.0.0.1:8080
+export VINTAR_RUNTIME_POLICY_FILE=runtime-policy.json
+vintar sqli verify --cases cases --authorized
+```
+
+The policy names the environment variables from which credentials are read;
+do not put credential values in cases, policies, command arguments, or output
+files. The command applies aggregate request, rate, timeout, timing-deadline,
+and response-size limits, and writes a batch v1 JSON report. It rejects
+non-loopback targets. Run `vintar sqli verify --help` for the adjustable limits.
+
 ## Materialize a reviewed case offline
 
 `materialize-case` consumes the current spec, draft bundle, answers, and
