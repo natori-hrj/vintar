@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+- Add Trivy-style GitHub Release distribution with cross-platform archives,
+  SHA-256 checksums, CycloneDX SBOMs, keyless Sigstore bundles, and GitHub
+  build provenance.
+- Add a checksum-verifying installer for Linux and macOS and document the
+  manual verification path for all published targets.
+
 ## [0.7.2] - 2026-11-30
 
 - Document the authorized loopback-only `sqli verify` entry point, including

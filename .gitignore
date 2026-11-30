@@ -2,6 +2,7 @@
 /vintar
 /vintar.exe
 /dist/
+/bom.json
 *.test
 *.test.exe
 .env

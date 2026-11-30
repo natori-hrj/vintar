@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-const version = "Vintar v0.7.2"
+var version = "v0.7.2"
 
 type failure string
 
@@ -113,7 +113,7 @@ func runVersion(i invocation, args []string) int {
 	if code, stop := i.parse(i.flags(), args, 0); stop {
 		return code
 	}
-	return writeText(i.stdout, i.stderr, version+"\n", 0)
+	return writeText(i.stdout, i.stderr, "Vintar "+version+"\n", 0)
 }
 
 func diagnostic(w io.Writer, category failure, message string) int {
