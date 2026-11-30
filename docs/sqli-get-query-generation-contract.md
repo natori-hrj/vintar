@@ -16,7 +16,7 @@ from discovery artifacts.
 The operator must review target selection, every retained baseline value, expected
 verdict, symbolic `identity_id`, environment class, and operation behavior. A GET
 method is not by itself evidence that an application has no side effects. Generation
-requires the configuration to attest both `side_effect = "read_only"` with
+requires the configuration to attest both `side_effect = "no_side_effect"` with
 `side_effect_confirmed = true` and
 `synthetic_non_secret_values_confirmed = true`; missing, false, or unknown values are
 rejected. Credential values, credential source names, cookies, authorization headers,
@@ -97,22 +97,34 @@ approval table because the published v2 schema is closed. Likewise, the side-eff
 attestation is not execution authority and is not copied into the GET case. The
 symbolic identity never contains a credential or credential locator.
 
-The profile expansion must provide exactly these schema fields:
+Concrete scalar query values are converted to `request.params` strings using the same
+rules as `materialize-case`: UTF-8 strings are preserved verbatim, booleans encode as
+`"true"` or `"false"`, JSON integers encode as their canonical decimal string, and
+finite floating-point values encode with Vintar strict canonical JSON float
+formatting.
 
-- Boolean: distinct nonempty `true_payload` and `false_payload`, with
-  `max_requests = 6`;
-- Error: one nonempty `error_payload`, with `max_requests = 4`; and
+Every profile expansion must provide `limits.requests_per_second` from 0.1 through
+10.0, together with these per-check probe and limit fields:
+
+- Boolean: distinct nonempty `true_payload` and `false_payload`, `max_requests = 6`,
+  and `timeout_seconds` from 0.1 through 60.0;
+- Error: one nonempty `error_payload`, `max_requests = 4`, and `timeout_seconds` from
+  0.1 through 60.0; and
 - Time: distinct nonempty `delay_payload` and `control_payload`,
-  `expected_delay_seconds` from 0.25 through 2.0, `max_requests = 9`, and a timeout
-  from `expected_delay_seconds + 0.5` through 8.0 seconds.
+  `expected_delay_seconds` from 0.25 through 2.0, `max_requests = 9`, and
+  `timeout_seconds` from `expected_delay_seconds + 0.5` through 8.0.
 
 Every value must also satisfy the current Case Schema v2 parser and published JSON
 Schema. A replacement probe equal to its reviewed baseline is rejected.
 
 ## Deterministic identity, bytes, and publication
 
-For each unit, construct the Case Schema v2 logical object without `id`. Encode that
-object with Vintar strict canonical JSON (lexicographically ordered object keys,
+For each unit, construct the Case Schema v2 logical object without `id`. In that
+logical object, `version`, `injection.occurrence`, and `limits.max_requests` are JSON
+integers, while `limits.requests_per_second`, `limits.timeout_seconds`, and
+`probes.expected_delay_seconds` are JSON floating-point numbers (preserving an
+explicit decimal point for integral values such as `2.0`, `5.0`, and `1.0`). Encode
+that object with Vintar strict canonical JSON (lexicographically ordered object keys,
 preserved array order and JSON numeric kind), hash those bytes with SHA-256, and set
 `id` to `case-` followed by the first 32 lowercase hexadecimal characters. The file
 name is exactly `<id>.toml`.
@@ -140,10 +152,11 @@ final LF.
 
 The requested output is one new directory. The generator renders and validates the
 complete directory in a sibling staging directory, then publishes it with one atomic
-directory rename. An existing directory is reused only when it is a real,
+no-replace directory rename. An existing directory is reused only when it is a real,
 non-symlink directory containing exactly the expected names and bytes. An existing
-different directory, unsafe link, cancellation, or publication race fails without
-overwriting it or exposing a partial case set.
+different directory (including an existing empty directory), unsafe link,
+cancellation, or publication race fails without overwriting it or exposing a partial
+case set.
 
 The acceptance cases are:
 

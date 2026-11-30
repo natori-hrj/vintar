@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -206,6 +208,7 @@ func TestPublishedSchemas(t *testing.T) {
 
 	t.Run("get-query-generation-contract", func(t *testing.T) {
 		manifestPath := "tests/golden/generation/get-query/manifest-v1.json"
+		manifestBytes := readFixture(t, root, manifestPath)
 		var manifest struct {
 			SchemaVersion    int    `json:"schema_version"`
 			ReportType       string `json:"report_type"`
@@ -227,13 +230,17 @@ func TestPublishedSchemas(t *testing.T) {
 				SHA256     string `json:"sha256"`
 			} `json:"cases"`
 		}
-		if err := json.Unmarshal(readFixture(t, root, manifestPath), &manifest); err != nil ||
+		if err := json.Unmarshal(manifestBytes, &manifest); err != nil ||
 			manifest.SchemaVersion != 1 || manifest.ReportType != "get_query_case_generation" || manifest.GeneratorVersion != 1 ||
 			manifest.Review.SchemaVersion != 2 || manifest.Review.ReportType != "discovery_draft_review" ||
 			manifest.Review.GeneratorVersion != 1 || len(manifest.Review.SpecSHA256) != 64 ||
 			len(manifest.Review.DraftBundleSHA256) != 64 || len(manifest.Review.ReviewSHA256) != 64 ||
 			manifest.Review.InputID == "" || len(manifest.Cases) != 3 {
 			t.Fatalf("invalid generation manifest: %+v, %v", manifest, err)
+		}
+		encodedManifest, err := json.Marshal(manifest)
+		if err != nil || !bytes.Equal(append(encodedManifest, '\n'), manifestBytes) {
+			t.Fatalf("generation manifest format or key order differs from contract: %v", err)
 		}
 		base := "tests/golden/generation/get-query/"
 		spec := readFixture(t, root, base+"openapi.json")
@@ -249,6 +256,7 @@ func TestPublishedSchemas(t *testing.T) {
 			t.Fatalf("acceptance review does not regenerate: %v", err)
 		}
 		var reviewProvenance struct {
+			ExpectedVerdict   string `json:"expected_verdict"`
 			SchemaVersion     int    `json:"schema_version"`
 			ReportType        string `json:"report_type"`
 			GeneratorVersion  int    `json:"generator_version"`
@@ -266,25 +274,85 @@ func TestPublishedSchemas(t *testing.T) {
 			reviewProvenance.InputID != manifest.Review.InputID || reviewSHA256 != manifest.Review.ReviewSHA256 {
 			t.Fatalf("manifest review provenance differs from review: %+v, %v", reviewProvenance, err)
 		}
+		var draftDoc struct {
+			Operations []struct {
+				Method          string `json:"method"`
+				Path            string `json:"path"`
+				QueryParameters []struct {
+					Name    string `json:"name"`
+					InputID string `json:"input_id"`
+				} `json:"query_parameters"`
+			} `json:"operations"`
+		}
+		if err := json.Unmarshal(draft, &draftDoc); err != nil || len(draftDoc.Operations) != 1 {
+			t.Fatalf("invalid acceptance draft bundle: %+v, %v", draftDoc, err)
+		}
+		var answersDoc struct {
+			Parameters map[string]struct {
+				Value string `json:"value"`
+			} `json:"parameters"`
+		}
+		if err := json.Unmarshal(answers, &answersDoc); err != nil {
+			t.Fatalf("invalid acceptance answers: %v", err)
+		}
+		operation := draftDoc.Operations[0]
+		var selectedParam string
+		wantParams := make([]casefile.QueryPair, 0, len(operation.QueryParameters))
+		for _, param := range operation.QueryParameters {
+			if param.InputID == manifest.Review.InputID {
+				selectedParam = param.Name
+			}
+			wantParams = append(wantParams, casefile.QueryPair{
+				Name:  param.Name,
+				Value: answersDoc.Parameters[param.Name].Value,
+			})
+		}
+		if operation.Method != "GET" || operation.Path != "/items" || selectedParam == "" {
+			t.Fatalf("unexpected acceptance draft operation: %+v", operation)
+		}
 		var config map[string]any
 		if err := toml.Unmarshal(readFixture(t, root, base+"config-v1.toml"), &config); err != nil ||
-			config["input_id"] != manifest.Review.InputID {
-			t.Fatalf("generation config does not select the reviewed input: %+v, %v", config, err)
+			config["config_version"] != int64(1) || config["input_id"] != manifest.Review.InputID ||
+			config["profile"] != "acceptance-v1" {
+			t.Fatalf("generation config does not match contract header: %+v, %v", config, err)
 		}
+		configTarget, _ := config["target"].(map[string]any)
+		configInjection, _ := config["injection"].(map[string]any)
 		configReview, _ := config["review"].(map[string]any)
-		if config["identity_id"] != "reviewed-user" || config["environment_class"] != "isolated_test" ||
-			configReview["side_effect"] != "read_only" || configReview["side_effect_confirmed"] != true ||
-			configReview["synthetic_non_secret_values_confirmed"] != true {
-			t.Fatalf("generation config lacks required review attestations: %+v", config)
-		}
+		configChecks, _ := config["checks"].([]any)
 		wantTypes := []string{"sqli.boolean", "sqli.error", "sqli.time"}
+		if len(configChecks) != len(wantTypes) {
+			t.Fatalf("generation config checks = %+v; want %v", configChecks, wantTypes)
+		}
+		for i, want := range wantTypes {
+			if configChecks[i] != want {
+				t.Fatalf("generation config checks[%d] = %v; want %s", i, configChecks[i], want)
+			}
+		}
+		if config["identity_id"] != "reviewed-user" || config["environment_class"] != "isolated_test" ||
+			configTarget["url"] != "http://127.0.0.1:8080/items" ||
+			configTarget["allowed_origin"] != "http://127.0.0.1:8080" ||
+			configInjection["mode"] != "replace" ||
+			configReview["side_effect"] != "no_side_effect" || configReview["side_effect_confirmed"] != true ||
+			configReview["synthetic_non_secret_values_confirmed"] != true {
+			t.Fatalf("generation config lacks required fields or review attestations: %+v", config)
+		}
+		publishedDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(publishedDir, "manifest-v1.json"), manifestBytes, 0o600); err != nil {
+			t.Fatalf("stage acceptance manifest: %v", err)
+		}
+		wantBatchIDs := make([]string, 0, len(manifest.Cases))
 		for index, entry := range manifest.Cases {
+			wantBatchIDs = append(wantBatchIDs, entry.ID)
 			t.Run(entry.Type, func(t *testing.T) {
 				if entry.Type != wantTypes[index] || entry.File != entry.ID+".toml" {
 					t.Fatalf("unstable generation order or file name: %+v", entry)
 				}
 				path := base + entry.File
 				fixture := readFixture(t, root, path)
+				if err := os.WriteFile(filepath.Join(publishedDir, entry.File), fixture, 0o600); err != nil {
+					t.Fatalf("stage acceptance case: %v", err)
+				}
 				if got := fmt.Sprintf("%x", sha256.Sum256(fixture)); got != entry.SHA256 {
 					t.Fatalf("case digest = %s, manifest has %s", got, entry.SHA256)
 				}
@@ -295,6 +363,19 @@ func TestPublishedSchemas(t *testing.T) {
 				if parsed.Version != casefile.Version2 || parsed.Request.Method != casefile.GET ||
 					parsed.ID != entry.ID || parsed.Check != casefile.Check(entry.Type) {
 					t.Fatal("generated example has wrong version, method, or check type")
+				}
+				if parsed.IdentityID == nil || *parsed.IdentityID != config["identity_id"] ||
+					string(parsed.ExpectedVerdict) != reviewProvenance.ExpectedVerdict ||
+					parsed.Request.URL != configTarget["url"] ||
+					parsed.Request.AllowedOrigin != configTarget["allowed_origin"] ||
+					!slices.Equal(parsed.Request.Params, wantParams) ||
+					parsed.Injection.Query == nil || parsed.Injection.Query.Name != selectedParam ||
+					parsed.Injection.Query.Occurrence != 0 ||
+					string(parsed.Injection.Query.Mode) != configInjection["mode"] ||
+					parsed.Approval == nil || parsed.Approval.Method != casefile.GET ||
+					parsed.Approval.Path != operation.Path ||
+					parsed.Approval.EnvironmentClass != config["environment_class"] {
+					t.Fatalf("generated example disagrees with reviewed inputs or config: %+v", parsed)
 				}
 				var doc map[string]any
 				if err := toml.Unmarshal(fixture, &doc); err != nil {
@@ -319,6 +400,23 @@ func TestPublishedSchemas(t *testing.T) {
 					t.Fatalf("validate %s: %v", path, err)
 				}
 			})
+		}
+		publishedRoot, err := os.OpenRoot(publishedDir)
+		if err != nil {
+			t.Fatalf("open staged generation directory: %v", err)
+		}
+		defer publishedRoot.Close()
+		batch, err := casefile.LoadBatch(t.Context(), publishedRoot, ".", 48)
+		if err != nil {
+			t.Fatalf("load published generation directory as batch: %v", err)
+		}
+		gotBatchIDs := make([]string, 0, len(batch))
+		for _, item := range batch {
+			gotBatchIDs = append(gotBatchIDs, item.ID)
+		}
+		slices.Sort(wantBatchIDs)
+		if !slices.Equal(gotBatchIDs, wantBatchIDs) {
+			t.Fatalf("loaded batch IDs = %v; want %v", gotBatchIDs, wantBatchIDs)
 		}
 	})
 }

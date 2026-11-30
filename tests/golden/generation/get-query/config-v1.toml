@@ -13,6 +13,6 @@ allowed_origin = "http://127.0.0.1:8080"
 mode = "replace"
 
 [review]
-side_effect = "read_only"
+side_effect = "no_side_effect"
 side_effect_confirmed = true
 synthetic_non_secret_values_confirmed = true
