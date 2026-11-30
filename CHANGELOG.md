@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.4] - 2026-11-30
 
 - Add signed amd64 and arm64 Debian and RPM packages to GitHub Releases.
 - Publish a non-root linux/amd64 and linux/arm64 container image to GHCR with
