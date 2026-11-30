@@ -4,7 +4,7 @@ Vintar's Go implementation inventories local OpenAPI specifications and
 produces offline review artifacts. It also includes a single-request HTTP
 inspection command and shell completion generation.
 
-**v0.7.0 was the first Go release.** The current v0.7.3 release is not a
+**v0.7.0 was the first Go release.** The current v0.7.4 release is not a
 drop-in replacement for
 [the Python v0.6.0 release](https://github.com/natori-hrj/vintar/tree/v0.6.0).
 `materialize-post-json-case` is unavailable.
@@ -12,7 +12,7 @@ drop-in replacement for
 Install the released module with Go 1.26.0 or newer:
 
 ```sh
-CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.7.3
+CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.7.4
 ```
 
 Vintar publishes checksum-verified binaries using the same GitHub Release
@@ -20,7 +20,7 @@ pattern as Trivy. Install the current release without a Go toolchain with:
 
 ```sh
 curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
-  | sh -s -- -b ./bin v0.7.3
+  | sh -s -- -b ./bin v0.7.4
 ```
 
 Use an explicit tag in automation. See the [distribution guide](docs/distribution.md)
@@ -33,8 +33,8 @@ Homebrew users can install from the official tap:
 brew install natori-hrj/tap/vintar
 ```
 
-Starting with the next tagged release, signed Debian and RPM packages and a
-multi-platform GHCR image are published from the same verified build. See the
+The v0.7.4 release adds signed Debian and RPM packages and a multi-platform
+GHCR image from the same verified build. See the
 [distribution guide](docs/distribution.md#package-manager-installation) for
 package commands and container verification.
 
@@ -50,7 +50,7 @@ vintar version
 vintar --help
 ```
 
-`vintar version` reports `Vintar v0.7.3`. To identify
+`vintar version` reports `Vintar v0.7.4`. To identify
 the actual checkout used for a build, see the
 [distribution guide](docs/distribution.md).
 

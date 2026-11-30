@@ -16,7 +16,7 @@ Use an explicit tag for CI and other reproducible installations:
 
 ```sh
 curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
-  | sh -s -- -b ./bin v0.7.3
+  | sh -s -- -b ./bin v0.7.4
 ./bin/vintar version
 ```
 
@@ -37,8 +37,8 @@ Each binary release publishes the following five archives:
 | macOS arm64 | `vintar_VERSION_macOS-ARM64.tar.gz` |
 | Windows amd64 | `vintar_VERSION_Windows-64bit.zip` |
 
-Starting with the first tag containing the package adapters, the release also
-contains amd64 and arm64 `.deb` and `.rpm` packages. Every binary release
+Starting with v0.7.4, the release also contains amd64 and arm64 `.deb` and
+`.rpm` packages. Every binary release
 contains `vintar_VERSION_checksums.txt`, `bom.json`, and a `.sigstore.json`
 bundle for each signed GoReleaser artifact. The archives contain the binary,
 `README.md`, and `LICENSE`. Product binaries use `CGO_ENABLED=0`, `-trimpath`,
@@ -79,8 +79,8 @@ repository.
 
 ## Container image
 
-The package-adapter release and later tags publish one non-root, multi-platform
-image for linux/amd64 and linux/arm64. Pin a version in automation:
+Version v0.7.4 and later tags publish one non-root, multi-platform image for
+linux/amd64 and linux/arm64. Pin a version in automation:
 
 ```sh
 docker run --rm ghcr.io/natori-hrj/vintar:vVERSION version
@@ -146,8 +146,8 @@ It first confirms that the tag, `CHANGELOG.md`, CLI version, commit metadata,
 and CGO setting agree. It then runs the complete pinned Go CI gate before any
 asset is published. GoReleaser cross-builds the five archive targets and Linux
 packages, Cosign creates keyless bundles, and GitHub attests every subject in
-the checksum manifest. The package-adapter release and later tags also publish
-the non-root multi-platform GHCR image with an OCI SBOM, keyless Cosign
+the checksum manifest. Version v0.7.4 and later tags also publish the non-root
+multi-platform GHCR image with an OCI SBOM, keyless Cosign
 signature, and GitHub provenance.
 
 Linux amd64 is the native-tested release target. Linux arm64, macOS amd64 and
