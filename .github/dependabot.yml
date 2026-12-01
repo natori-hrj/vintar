@@ -18,6 +18,11 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 2
+    ignore:
+      # Vintar keeps case files on TOML 1.0; go-toml/v2 >= 2.4.0 accepts TOML 1.1 syntax.
+      - dependency-name: github.com/pelletier/go-toml/v2
+        versions:
+          - ">= 2.4.0"
     groups:
       go-minor-patch:
         patterns:
