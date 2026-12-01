@@ -91,7 +91,7 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 		"internal/cli":         {"internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
 		"internal/casefile":    {"internal/httpurl", "internal/localfs", "internal/strictjson"},
 		"internal/decision":    nil,
-		"internal/discovery":   {"internal/strictjson"},
+		"internal/discovery":   {"internal/httpurl", "internal/sqliprofile", "internal/strictjson"},
 		"internal/execution":   {httpTransportPackage, policyReaderPackage, "internal/httpurl", "internal/strictjson"},
 		httpTransportPackage:   {"internal/httpurl"},
 		"internal/httpurl":     nil,
@@ -127,6 +127,14 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 			switch dep {
 			case "os", "os/exec", "io/fs", "io/ioutil", "path/filepath", "net", "net/http", "syscall":
 				t.Errorf("pure offline package transitively depends on I/O or OS package: %s depends on %s", path, dep)
+			}
+		}
+	}
+	if path == "internal/discovery" {
+		for _, dep := range deps {
+			switch dep {
+			case "net", "net/http", "crypto/tls", "net/rpc", "net/smtp":
+				t.Errorf("offline discovery package transitively depends on network transport: %s depends on %s", path, dep)
 			}
 		}
 	}
