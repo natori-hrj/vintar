@@ -110,6 +110,10 @@ func TestCompletionWritesOnlyStdout(t *testing.T) {
 				!strings.Contains(out.String(), "sqli") || !strings.Contains(out.String(), "generate") || !strings.Contains(out.String(), "verify") {
 				t.Fatalf("exit=%d stdout=%q stderr=%q", code, &out, &stderr)
 			}
+			if (shell == "powershell" || shell == "pwsh") &&
+				!strings.Contains(out.String(), "$words.Count -eq 3 -and $words[2].Extent.EndOffset -lt $cursorPosition") {
+				t.Fatalf("powershell completion missing third-word cursor boundary check: %q", out.String())
+			}
 		})
 	}
 	if got, err := os.ReadFile(profile); err != nil || string(got) != original {
