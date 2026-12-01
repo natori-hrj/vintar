@@ -87,7 +87,12 @@ func runProduct(t *testing.T, binary, cwd string, args ...string) invocation {
 
 func runProductWithEnv(t *testing.T, binary, cwd string, env []string, args ...string) invocation {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	return runProductWithEnvTimeout(t, binary, cwd, 10*time.Second, env, args...)
+}
+
+func runProductWithEnvTimeout(t *testing.T, binary, cwd string, timeout time.Duration, env []string, args ...string) invocation {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = cwd
