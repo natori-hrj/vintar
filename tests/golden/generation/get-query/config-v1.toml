@@ -1,0 +1,18 @@
+config_version = 1
+input_id = "input-69993aca1ad6d5b598f82a033468958d"
+identity_id = "reviewed-user"
+environment_class = "isolated_test"
+profile = "acceptance-v1"
+checks = ["sqli.boolean", "sqli.error", "sqli.time"]
+
+[target]
+url = "http://127.0.0.1:8080/items"
+allowed_origin = "http://127.0.0.1:8080"
+
+[injection]
+mode = "replace"
+
+[review]
+side_effect = "no_side_effect"
+side_effect_confirmed = true
+synthetic_non_secret_values_confirmed = true

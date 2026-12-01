@@ -161,6 +161,12 @@ paths. Existing identical output is reused; different existing content is not
 overwritten. If a concurrent publication is still finishing, retry once it
 has completed.
 
+The future GET/query Case Schema v2 generator is governed by the
+[offline generation contract](docs/sqli-get-query-generation-contract.md). The
+contract fixes review revalidation, trust boundaries, deterministic IDs and
+bytes, and Boolean, Error, and Time acceptance vectors; `materialize-case`
+continues to emit only Case Schema v1.
+
 ## Inspect one HTTP response
 
 `vintar http send --help` shows the supported options. Put flags before the

@@ -1,0 +1,32 @@
+version = 2
+identity_id = "reviewed-user"
+id = "case-81ebe2b5e27cb84323329eaeba513f40"
+type = "sqli.time"
+expected_verdict = "not_detected"
+
+[request]
+method = "GET"
+url = "http://127.0.0.1:8080/items"
+allowed_origin = "http://127.0.0.1:8080"
+params = [["q", "sample"], ["tag", "café"]]
+
+[injection]
+location = "query"
+name = "q"
+occurrence = 0
+mode = "replace"
+
+[probes]
+delay_payload = "time-delay-v1"
+control_payload = "time-control-v1"
+expected_delay_seconds = 0.25
+
+[limits]
+max_requests = 9
+requests_per_second = 2.0
+timeout_seconds = 1.0
+
+[approval]
+method = "GET"
+path = "/items"
+environment_class = "isolated_test"
