@@ -29,6 +29,11 @@ func TestRunFailuresAreClassifiedAndRedacted(t *testing.T) {
 		{"exclusive output modes", []string{"discover", "-spec", secret, "-output", "out.json", "-drafts-dir", "drafts"}, "usage"},
 		{"missing verify authorization", []string{"verify", "-cases", secret, "-observations", "saved.json"}, "usage"},
 		{"missing active authorization", []string{"sqli", "verify", "--cases", secret}, "usage"},
+		{"missing sqli subcommand", []string{"sqli"}, "usage"},
+		{"unknown sqli subcommand", []string{"sqli", secret}, "usage"},
+		{"missing sqli generate flags", []string{"sqli", "generate", "--spec", secret}, "usage"},
+		{"empty sqli generate flag", []string{"sqli", "generate", "--spec=", "--draft", "d.json", "--answers", "a.json", "--review", "r.json", "--config", "c.toml", "--output-dir", "out"}, "usage"},
+		{"unexpected sqli generate operand", []string{"sqli", "generate", "--spec", "s.json", "--draft", "d.json", "--answers", "a.json", "--review", "r.json", "--config", "c.toml", "--output-dir", "out", secret}, "usage"},
 		{"invalid duration", []string{"http", "send", "--timeout", secret, "GET", target}, "usage"},
 		{"duration bound", []string{"http", "send", "--timeout", "61s", "GET", target}, "input"},
 		{"methods are literal", []string{"http", "send", "poſt", target}, "input"},
@@ -101,7 +106,8 @@ func TestCompletionWritesOnlyStdout(t *testing.T) {
 			var out, stderr bytes.Buffer
 			code := Run(t.Context(), []string{"completion", shell}, &out, &stderr)
 			if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "discover") ||
-				strings.Contains(out.String(), "_VINTAR_COMPLETE") || !strings.Contains(out.String(), "materialize-case") {
+				strings.Contains(out.String(), "_VINTAR_COMPLETE") || !strings.Contains(out.String(), "materialize-case") ||
+				!strings.Contains(out.String(), "sqli") || !strings.Contains(out.String(), "generate") || !strings.Contains(out.String(), "verify") {
 				t.Fatalf("exit=%d stdout=%q stderr=%q", code, &out, &stderr)
 			}
 		})

@@ -131,6 +131,40 @@ does not establish how the observations were obtained. Exit codes are `0` for
 pass, `1` for fail, `3` for inconclusive, `2` for a rejected input or I/O
 failure, and `130` for interruption.
 
+## Generate reviewed SQLi cases offline
+
+`vintar sqli generate` consumes the current OpenAPI specification, draft bundle,
+answers, `review-draft` output, and a version 1 generation config to publish a
+complete directory of executable Case Schema v2 GET/query files plus
+`manifest-v1.json`:
+
+```sh
+vintar sqli generate \
+  --spec openapi.yaml \
+  --draft drafts/drafts.json \
+  --answers answers.json \
+  --review review.json \
+  --config generation.toml \
+  --output-dir cases
+```
+
+Boolean (`sqli.boolean`), Error (`sqli.error`), and Time (`sqli.time`) checks
+are selected explicitly in `--config` alongside a versioned probe profile (see
+the [generation contract](docs/sqli-get-query-generation-contract.md) and
+[probe profiles](docs/sqli-probe-profiles.md)). All paths must be
+workspace-relative and link-free. Existing identical output directories are
+reused; different existing directories (including empty directories) and unsafe
+links are never overwritten. Generation is strictly offline: it performs no
+network access, credential resolution, runtime-policy loading, or implicit
+execution.
+
+On success, stdout receives one compact JSON summary
+(`report_type: "sqli_case_generation_summary"`) and stderr stays empty.
+Diagnostics are written only to stderr without echoing supplied values or
+paths. Exit codes are `0` for success, `2` for rejected usage/input,
+conflicting output, or I/O failure (`Error: usage:`, `Error: input:`, or
+`Error: operation:`), and `130` for interruption (`Error: interrupted:`).
+
 ## Execute reviewed SQLi cases against loopback
 
 `sqli verify` is the active verification entry point for an explicitly
@@ -161,11 +195,10 @@ paths. Existing identical output is reused; different existing content is not
 overwritten. If a concurrent publication is still finishing, retry once it
 has completed.
 
-The future GET/query Case Schema v2 generator is governed by the
-[offline generation contract](docs/sqli-get-query-generation-contract.md). The
-contract fixes review revalidation, trust boundaries, deterministic IDs and
-bytes, and Boolean, Error, and Time acceptance vectors; `materialize-case`
-continues to emit only Case Schema v1.
+For executable Case Schema v2 GET/query cases, use `vintar sqli generate`
+governed by the
+[offline generation contract](docs/sqli-get-query-generation-contract.md);
+`materialize-case` continues to emit only Case Schema v1.
 
 ## Inspect one HTTP response
 
