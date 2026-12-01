@@ -15,6 +15,7 @@ const modulePath = "github.com/natori-hrj/vintar"
 const tomlModule = "github.com/pelletier/go-toml/v2"
 const httpTransportPackage = "internal/execution/internal/httpio"
 const policyReaderPackage = "internal/execution/internal/policyfile"
+const sysModule = "golang.org/x/sys"
 const yamlModule = "go.yaml.in/yaml/v3"
 
 type listedPackage struct {
@@ -70,8 +71,12 @@ func checkProductPackage(t *testing.T, pkg listedPackage) {
 	case pkg.Standard:
 		// unsafe/syscall may occur inside the Go standard library (e.g. os).
 		// Direct imports by project code are rejected below.
-	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule):
+	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule || pkg.Module.Path == sysModule):
 		for _, dep := range pkg.Imports {
+			if dep == "net" && path == sysModule+"/windows" {
+				// golang.org/x/sys/windows references net.IP in SocketAddress.IP.
+				continue
+			}
 			if dep == "os/exec" || dep == "plugin" || dep == "C" || dep == "net" || strings.HasPrefix(dep, "net/http") {
 				t.Errorf("unsafe dependency: %s imports %s", path, dep)
 			}
@@ -91,7 +96,7 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 		"internal/cli":         {"internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
 		"internal/casefile":    {"internal/httpurl", "internal/localfs", "internal/strictjson"},
 		"internal/decision":    nil,
-		"internal/discovery":   {"internal/strictjson"},
+		"internal/discovery":   {"internal/httpurl", "internal/sqliprofile", "internal/strictjson"},
 		"internal/execution":   {httpTransportPackage, policyReaderPackage, "internal/httpurl", "internal/strictjson"},
 		httpTransportPackage:   {"internal/httpurl"},
 		"internal/httpurl":     nil,
@@ -130,6 +135,14 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 			}
 		}
 	}
+	if path == "internal/discovery" {
+		for _, dep := range deps {
+			switch dep {
+			case "net", "net/http", "crypto/tls", "net/rpc", "net/smtp":
+				t.Errorf("offline discovery package transitively depends on network transport: %s depends on %s", path, dep)
+			}
+		}
+	}
 	for _, dep := range imports {
 		switch {
 		case dep == "os" && (path == "internal/decision" || path == "internal/report" || path == "internal/discovery" || path == "internal/sqliprofile"):
@@ -147,6 +160,10 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 		case dep == tomlModule || strings.HasPrefix(dep, tomlModule+"/"):
 			if (path != "internal/casefile" && path != "internal/cli" && path != "internal/discovery") || dep != tomlModule {
 				t.Errorf("TOML decoding must stay with case and offline inputs: %s imports %s", path, dep)
+			}
+		case dep == sysModule || strings.HasPrefix(dep, sysModule+"/"):
+			if path != "internal/localfs" || (dep != sysModule+"/unix" && dep != sysModule+"/windows") {
+				t.Errorf("OS syscall wrapper must stay in localfs: %s imports %s", path, dep)
 			}
 		case dep == yamlModule || strings.HasPrefix(dep, yamlModule+"/"):
 			if path != "internal/discovery" || dep != yamlModule {
