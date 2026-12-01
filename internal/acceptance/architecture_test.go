@@ -20,6 +20,7 @@ const yamlModule = "go.yaml.in/yaml/v3"
 type listedPackage struct {
 	ImportPath string
 	Imports    []string
+	Deps       []string
 	Standard   bool
 	Module     *struct{ Path string }
 }
@@ -76,37 +77,62 @@ func checkProductPackage(t *testing.T, pkg listedPackage) {
 			}
 		}
 	case strings.HasPrefix(path, modulePath+"/"):
-		checkProductImports(t, strings.TrimPrefix(path, modulePath+"/"), pkg.Imports)
+		checkProductImports(t, strings.TrimPrefix(path, modulePath+"/"), pkg.Imports, pkg.Deps)
 	default:
 		t.Errorf("unapproved product dependency %s (JSON Schema validation belongs in tests only)", path)
 	}
 }
 
-func checkProductImports(t *testing.T, path string, imports []string) {
+func checkProductImports(t *testing.T, path string, imports, deps []string) {
 	t.Helper()
 	// Edges allowed by the foundation layering, not edges that are required.
 	allowed := map[string][]string{
-		"cmd/vintar":          {"internal/cli"},
-		"internal/cli":        {"internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
-		"internal/casefile":   {"internal/httpurl", "internal/localfs", "internal/strictjson"},
-		"internal/decision":   nil,
-		"internal/discovery":  {"internal/strictjson"},
-		"internal/execution":  {httpTransportPackage, policyReaderPackage, "internal/httpurl", "internal/strictjson"},
-		httpTransportPackage:  {"internal/httpurl"},
-		"internal/httpurl":    nil,
-		policyReaderPackage:   nil,
-		"internal/report":     {"internal/decision", "internal/strictjson"},
-		"internal/strictjson": nil,
-		"internal/localfs":    nil,
-		"internal/acceptance": nil, // Test-only; no product package may import it.
+		"cmd/vintar":           {"internal/cli"},
+		"internal/cli":         {"internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
+		"internal/casefile":    {"internal/httpurl", "internal/localfs", "internal/strictjson"},
+		"internal/decision":    nil,
+		"internal/discovery":   {"internal/strictjson"},
+		"internal/execution":   {httpTransportPackage, policyReaderPackage, "internal/httpurl", "internal/strictjson"},
+		httpTransportPackage:   {"internal/httpurl"},
+		"internal/httpurl":     nil,
+		policyReaderPackage:    nil,
+		"internal/report":      {"internal/decision", "internal/strictjson"},
+		"internal/sqliprofile": {"internal/decision"},
+		"internal/strictjson":  nil,
+		"internal/localfs":     nil,
+		"internal/acceptance":  nil, // Test-only; no product package may import it.
 	}
 	edges, ok := allowed[path]
 	if !ok {
 		t.Errorf("unapproved foundation package: %s", path)
 	}
+	if path == "internal/sqliprofile" {
+		allowedDirect := map[string]bool{
+			"errors":                          true,
+			"math":                            true,
+			"regexp":                          true,
+			"slices":                          true,
+			"strconv":                         true,
+			"strings":                         true,
+			"unicode":                         true,
+			"unicode/utf8":                    true,
+			modulePath + "/internal/decision": true,
+		}
+		for _, dep := range imports {
+			if !allowedDirect[dep] {
+				t.Errorf("pure offline package imports unapproved dependency: %s imports %s", path, dep)
+			}
+		}
+		for _, dep := range deps {
+			switch dep {
+			case "os", "os/exec", "io/fs", "io/ioutil", "path/filepath", "net", "net/http", "syscall":
+				t.Errorf("pure offline package transitively depends on I/O or OS package: %s depends on %s", path, dep)
+			}
+		}
+	}
 	for _, dep := range imports {
 		switch {
-		case dep == "os" && (path == "internal/decision" || path == "internal/report" || path == "internal/discovery"):
+		case dep == "os" && (path == "internal/decision" || path == "internal/report" || path == "internal/discovery" || path == "internal/sqliprofile"):
 			t.Errorf("pure offline package imports files or environment: %s imports %s", path, dep)
 		case dep == "syscall" && (path == policyReaderPackage || path == "internal/localfs"):
 			// Local file readers use platform open flags and handle metadata.
