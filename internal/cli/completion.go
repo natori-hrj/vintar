@@ -56,7 +56,7 @@ complete -c vintar -n '__fish_seen_subcommand_from sqli; and not __fish_seen_sub
     $choices = '%s' -split ' '
     $words = $commandAst.CommandElements
     if ($words.Count -ge 2 -and $words[1].Extent.EndOffset -lt $cursorPosition) {
-        if ($words.Count -gt 3) { return }
+        if ($words.Count -gt 3 -or ($words.Count -eq 3 -and $words[2].Extent.EndOffset -lt $cursorPosition)) { return }
         if ($words[1].Extent.Text -eq 'http') {
             $choices = @('send')
         } elseif ($words[1].Extent.Text -eq 'sqli') {
