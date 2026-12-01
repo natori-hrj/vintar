@@ -130,11 +130,16 @@ preserved array order and JSON numeric kind), hash those bytes with SHA-256, and
 name is exactly `<id>.toml`.
 
 The TOML writer uses the field and table order shown by the acceptance cases, UTF-8,
-LF line endings, one final LF, basic strings with deterministic TOML escaping, decimal
-integers for counts, and an explicit decimal point for integral floating-point values.
-Parameters use two-element arrays and retain their regenerated draft order. No time,
-randomness, process path, map iteration order, or ambient environment contributes to
-the result.
+LF line endings, one final LF, basic strings, decimal integers for counts, and an
+explicit decimal point for integral floating-point values. Basic strings use the same
+deterministic TOML escaping as `materialize-case`: escape `"` as `\"`, `\` as `\\`,
+backspace (`U+0008`) as `\b`, tab (`U+0009`) as `\t`, LF (`U+000A`) as `\n`, form
+feed (`U+000C`) as `\f`, CR (`U+000D`) as `\r`, and all other C0 control characters
+(`U+0000`–`U+001F`) plus DEL (`U+007F`) as uppercase four-digit `\uXXXX`; emit all
+other valid Unicode scalar values (including printable ASCII and non-ASCII characters
+such as `é`) directly as unescaped UTF-8. Parameters use two-element arrays and
+retain their regenerated draft order. No time, randomness, process path, map
+iteration order, or ambient environment contributes to the result.
 
 Cases are published in the unit order above. Their manifest entries use that same
 order and record case ID, check type, full generation-unit SHA-256, file name, and the
@@ -158,11 +163,12 @@ different directory (including an existing empty directory), unsafe link,
 cancellation, or publication race fails without overwriting it or exposing a partial
 case set.
 
-The acceptance cases are:
+The acceptance cases (including the non-ASCII UTF-8 baseline value `"café"` to fix
+direct UTF-8 TOML string encoding) are:
 
-- [`case-f127f434cf8f329e424c04bda231935d.toml`](../tests/golden/generation/get-query/case-f127f434cf8f329e424c04bda231935d.toml)
-- [`case-40236dfe7ac25261f95e4268da972145.toml`](../tests/golden/generation/get-query/case-40236dfe7ac25261f95e4268da972145.toml)
-- [`case-598a72af2e7407584ecffa1847b6371d.toml`](../tests/golden/generation/get-query/case-598a72af2e7407584ecffa1847b6371d.toml)
+- [`case-2c5ab4af7f0df354c48201d35fc785ff.toml`](../tests/golden/generation/get-query/case-2c5ab4af7f0df354c48201d35fc785ff.toml)
+- [`case-7d7a821c3aa1ac5563fc227ae170b88d.toml`](../tests/golden/generation/get-query/case-7d7a821c3aa1ac5563fc227ae170b88d.toml)
+- [`case-81ebe2b5e27cb84323329eaeba513f40.toml`](../tests/golden/generation/get-query/case-81ebe2b5e27cb84323329eaeba513f40.toml)
 
 Their exact order, names, byte hashes, and replayable review provenance are fixed by
 [`manifest-v1.json`](../tests/golden/generation/get-query/manifest-v1.json).

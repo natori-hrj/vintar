@@ -252,8 +252,21 @@ func TestPublishedSchemas(t *testing.T) {
 			t.Fatalf("parse acceptance OpenAPI document: %v", err)
 		}
 		regenerated, err := document.ReviewDraft(t.Context(), draft, manifest.Review.InputID, answers)
-		if err != nil || !bytes.Equal(regenerated, review) {
+		if err != nil {
 			t.Fatalf("acceptance review does not regenerate: %v", err)
+		}
+		suppliedCanonical, suppliedErr := strictjson.Canonicalize(review)
+		regeneratedCanonical, regeneratedErr := strictjson.Canonicalize(regenerated)
+		if suppliedErr != nil || regeneratedErr != nil || !bytes.Equal(suppliedCanonical, regeneratedCanonical) {
+			t.Fatalf("acceptance review does not match regenerated canonical JSON: %v, %v", suppliedErr, regeneratedErr)
+		}
+		var reformattedReview bytes.Buffer
+		if err := json.Indent(&reformattedReview, suppliedCanonical, "", "  "); err != nil {
+			t.Fatalf("reformat canonical review JSON: %v", err)
+		}
+		reformattedCanonical, err := strictjson.Canonicalize(reformattedReview.Bytes())
+		if err != nil || !bytes.Equal(reformattedCanonical, regeneratedCanonical) {
+			t.Fatalf("reformatted review JSON should remain canonically equal: %v", err)
 		}
 		var reviewProvenance struct {
 			ExpectedVerdict   string `json:"expected_verdict"`
@@ -355,6 +368,10 @@ func TestPublishedSchemas(t *testing.T) {
 				}
 				if got := fmt.Sprintf("%x", sha256.Sum256(fixture)); got != entry.SHA256 {
 					t.Fatalf("case digest = %s, manifest has %s", got, entry.SHA256)
+				}
+				if !bytes.Contains(fixture, []byte(`["tag", "café"]`)) ||
+					bytes.Contains(fixture, []byte(`\u00e9`)) || bytes.Contains(fixture, []byte(`\u00E9`)) {
+					t.Fatalf("case %s does not emit non-ASCII UTF-8 string directly", path)
 				}
 				parsed, err := casefile.Parse(fixture)
 				if err != nil {
