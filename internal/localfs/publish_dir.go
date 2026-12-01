@@ -11,9 +11,13 @@ import (
 	"strings"
 )
 
+// beforePublishRename is an optional test-only hook invoked right before the
+// atomic no-replace directory rename to deterministically test race windows.
+var beforePublishRename func()
+
 // PublishDirOrReuse renders all artifacts into a sibling staging directory and
-// publishes the complete directory with one atomic directory rename. If
-// directory already exists, it is reused only when it is an ordinary,
+// publishes the complete directory with one atomic no-replace directory rename.
+// If directory already exists, it is reused only when it is an ordinary,
 // non-symlink directory containing exactly the expected artifact names and
 // byte-for-byte contents. An existing different directory (including an empty
 // directory), symlink, cancellation, or publication race fails without
@@ -139,29 +143,25 @@ func PublishDirOrReuse(ctx context.Context, root *os.Root, directory string, art
 	if !sameDirectory(ctx, root, parentDir, parent) || !matchesDirectory(parent, staging, stagedDir) {
 		return errPublish
 	}
-	if _, statErr := parent.Lstat(leaf); statErr == nil {
-		if reuseErr := verifyExistingDir(ctx, root, targetPath, expected); reuseErr == nil {
-			return nil
-		}
-		return os.ErrExist
-	} else if !errors.Is(statErr, os.ErrNotExist) {
-		return errPublish
+	if beforePublishRename != nil {
+		beforePublishRename()
 	}
 
-	if err := parent.Rename(staging, leaf); err != nil {
-		if errors.Is(err, os.ErrExist) {
-			if reuseErr := verifyExistingDir(ctx, root, targetPath, expected); reuseErr == nil {
-				return nil
+	if err := renameDirNoReplace(parent, staging, leaf); err != nil {
+		if info, statErr := parent.Lstat(leaf); statErr == nil {
+			if !ordinary(info) {
+				return errPath
+			}
+			if info.IsDir() {
+				if reuseErr := verifyExistingDir(ctx, root, targetPath, expected); reuseErr == nil {
+					return nil
+				} else if !errors.Is(reuseErr, os.ErrExist) {
+					return reuseErr
+				}
 			}
 			return os.ErrExist
 		}
-		// On POSIX, renaming onto an existing non-empty directory returns
-		// ENOTEMPTY/EEXIST. Check if an identical directory was published
-		// concurrently before reporting ErrExist.
-		if _, statErr := parent.Lstat(leaf); statErr == nil {
-			if reuseErr := verifyExistingDir(ctx, root, targetPath, expected); reuseErr == nil {
-				return nil
-			}
+		if errors.Is(err, os.ErrExist) {
 			return os.ErrExist
 		}
 		return errPublish

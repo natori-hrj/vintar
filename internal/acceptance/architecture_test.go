@@ -15,6 +15,7 @@ const modulePath = "github.com/natori-hrj/vintar"
 const tomlModule = "github.com/pelletier/go-toml/v2"
 const httpTransportPackage = "internal/execution/internal/httpio"
 const policyReaderPackage = "internal/execution/internal/policyfile"
+const sysModule = "golang.org/x/sys"
 const yamlModule = "go.yaml.in/yaml/v3"
 
 type listedPackage struct {
@@ -70,7 +71,7 @@ func checkProductPackage(t *testing.T, pkg listedPackage) {
 	case pkg.Standard:
 		// unsafe/syscall may occur inside the Go standard library (e.g. os).
 		// Direct imports by project code are rejected below.
-	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule):
+	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule || pkg.Module.Path == sysModule):
 		for _, dep := range pkg.Imports {
 			if dep == "os/exec" || dep == "plugin" || dep == "C" || dep == "net" || strings.HasPrefix(dep, "net/http") {
 				t.Errorf("unsafe dependency: %s imports %s", path, dep)
@@ -155,6 +156,10 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 		case dep == tomlModule || strings.HasPrefix(dep, tomlModule+"/"):
 			if (path != "internal/casefile" && path != "internal/cli" && path != "internal/discovery") || dep != tomlModule {
 				t.Errorf("TOML decoding must stay with case and offline inputs: %s imports %s", path, dep)
+			}
+		case dep == sysModule || strings.HasPrefix(dep, sysModule+"/"):
+			if path != "internal/localfs" || dep != sysModule+"/unix" {
+				t.Errorf("OS syscall wrapper must stay in localfs: %s imports %s", path, dep)
 			}
 		case dep == yamlModule || strings.HasPrefix(dep, yamlModule+"/"):
 			if path != "internal/discovery" || dep != yamlModule {

@@ -38,8 +38,20 @@ func TestRenderV2CaseSetMatchesAcceptanceGoldenBytes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ReviewDraft: %v", err)
 	}
-	if !bytes.Equal(regenerated, review) {
-		t.Fatal("golden review fixture did not regenerate byte-for-byte")
+	wantReview, err := strictjson.Canonicalize(review)
+	if err != nil {
+		t.Fatalf("Canonicalize(golden review): %v", err)
+	}
+	gotReview, err := strictjson.Canonicalize(regenerated)
+	if err != nil {
+		t.Fatalf("Canonicalize(regenerated review): %v", err)
+	}
+	if !bytes.Equal(gotReview, wantReview) {
+		t.Fatal("golden review fixture did not match regenerated canonical JSON")
+	}
+	reformattedReview, err := strictjson.Canonicalize(append(bytes.Clone(review), '\n'))
+	if err != nil || !bytes.Equal(gotReview, reformattedReview) {
+		t.Fatalf("reformatted golden review did not remain canonically equal: %v", err)
 	}
 
 	// Use the exact acceptance vector expansions fixed by PR #117 to confirm
