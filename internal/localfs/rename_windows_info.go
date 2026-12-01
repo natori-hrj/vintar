@@ -3,6 +3,7 @@ package localfs
 import (
 	"encoding/binary"
 	"errors"
+	"math"
 	"strings"
 	"unicode/utf16"
 )
@@ -27,13 +28,13 @@ func encodeWindowsFileRenameInfo(rootHandle uint64, newName string, ptrSize int)
 		return nil, errPath
 	}
 	encoded := utf16.Encode([]rune(newName))
-	nameBytes := len(encoded) * 2
-	if nameBytes <= 0 || nameBytes > int(^uint32(0)) {
+	nameBytes := uint64(len(encoded)) * 2
+	headerSize := 2*ptrSize + 4
+	if nameBytes == 0 || nameBytes > uint64(^uint32(0)) || nameBytes > uint64(math.MaxInt-headerSize-ptrSize) {
 		return nil, errPath
 	}
 
-	headerSize := 2*ptrSize + 4
-	total := headerSize + nameBytes
+	total := headerSize + int(nameBytes)
 	// Ensure buffer is at least sizeof(FILE_RENAME_INFORMATION) (3*ptrSize)
 	// and aligned to ptrSize.
 	minSize := 3 * ptrSize
