@@ -73,6 +73,10 @@ func checkProductPackage(t *testing.T, pkg listedPackage) {
 		// Direct imports by project code are rejected below.
 	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule || pkg.Module.Path == sysModule):
 		for _, dep := range pkg.Imports {
+			if dep == "net" && path == sysModule+"/windows" {
+				// golang.org/x/sys/windows references net.IP in SocketAddress.IP.
+				continue
+			}
 			if dep == "os/exec" || dep == "plugin" || dep == "C" || dep == "net" || strings.HasPrefix(dep, "net/http") {
 				t.Errorf("unsafe dependency: %s imports %s", path, dep)
 			}
@@ -158,7 +162,7 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 				t.Errorf("TOML decoding must stay with case and offline inputs: %s imports %s", path, dep)
 			}
 		case dep == sysModule || strings.HasPrefix(dep, sysModule+"/"):
-			if path != "internal/localfs" || dep != sysModule+"/unix" {
+			if path != "internal/localfs" || (dep != sysModule+"/unix" && dep != sysModule+"/windows") {
 				t.Errorf("OS syscall wrapper must stay in localfs: %s imports %s", path, dep)
 			}
 		case dep == yamlModule || strings.HasPrefix(dep, yamlModule+"/"):

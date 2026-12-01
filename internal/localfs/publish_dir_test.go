@@ -3,6 +3,7 @@ package localfs
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"os"
@@ -371,4 +372,99 @@ func TestPublishDirOrReuseConcurrentEmptyDirRace(t *testing.T) {
 		}
 	}
 	assertNoStagingDirs(t, tmp)
+}
+
+func TestPublishDirOrReuseRelativeRootAfterChdir(t *testing.T) {
+	rootDir := t.TempDir()
+	otherDir := t.TempDir()
+
+	t.Chdir(rootDir)
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+
+	// Change working directory after opening the relative root. Publication
+	// must remain anchored to rootDir's open handle, not the new cwd.
+	t.Chdir(otherDir)
+
+	artifacts := []Artifact{
+		{Name: "case-a.toml", Data: []byte("version = 2\n")},
+		{Name: "manifest-v1.json", Data: []byte("{\"schema_version\":1}\n")},
+	}
+	if err := PublishDirOrReuse(t.Context(), root, "out/cases", artifacts); err != nil {
+		t.Fatalf("PublishDirOrReuse after chdir: %v", err)
+	}
+	for _, a := range artifacts {
+		got, err := os.ReadFile(filepath.Join(rootDir, "out", "cases", a.Name))
+		if err != nil || !bytes.Equal(got, a.Data) {
+			t.Fatalf("published %s in original root = %q, %v; want %q", a.Name, got, err, a.Data)
+		}
+	}
+	if _, err := os.Lstat(filepath.Join(otherDir, "out")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("publish leaked into new working directory: %v", err)
+	}
+	assertNoStagingDirs(t, filepath.Join(rootDir, "out"))
+}
+
+func TestEncodeWindowsFileRenameInfo(t *testing.T) {
+	// 64-bit layout: ReplaceIfExists(1)+pad(7), RootDirectory(8), FileNameLength(4), FileName(UTF-16LE).
+	const handle64 = uint64(0x0102030405060708)
+	buf64, err := encodeWindowsFileRenameInfo(handle64, "café", 8)
+	if err != nil {
+		t.Fatalf("encodeWindowsFileRenameInfo(64): %v", err)
+	}
+	if len(buf64) != 32 { // 20 + 8 bytes = 28 -> aligned to 32
+		t.Fatalf("len(buf64) = %d; want 32", len(buf64))
+	}
+	if buf64[0] != 0 {
+		t.Fatalf("ReplaceIfExists = %d; want 0", buf64[0])
+	}
+	if got := binary.LittleEndian.Uint64(buf64[8:16]); got != handle64 {
+		t.Fatalf("RootDirectory = %#x; want %#x", got, handle64)
+	}
+	if got := binary.LittleEndian.Uint32(buf64[16:20]); got != 8 {
+		t.Fatalf("FileNameLength = %d; want 8", got)
+	}
+	wantUTF16 := []uint16{'c', 'a', 'f', 0x00e9}
+	for i, want := range wantUTF16 {
+		got := binary.LittleEndian.Uint16(buf64[20+i*2 : 22+i*2])
+		if got != want {
+			t.Fatalf("FileName[%d] = %#04x; want %#04x", i, got, want)
+		}
+	}
+
+	// Single-char name must still meet minimum sizeof(FILE_RENAME_INFORMATION).
+	short64, err := encodeWindowsFileRenameInfo(handle64, "a", 8)
+	if err != nil || len(short64) < 24 {
+		t.Fatalf("short64 len = %d, err = %v; want >= 24", len(short64), err)
+	}
+
+	// 32-bit layout: ReplaceIfExists(1)+pad(3), RootDirectory(4), FileNameLength(4), FileName(UTF-16LE).
+	const handle32 = uint64(0x11223344)
+	buf32, err := encodeWindowsFileRenameInfo(handle32, "out", 4)
+	if err != nil {
+		t.Fatalf("encodeWindowsFileRenameInfo(32): %v", err)
+	}
+	if len(buf32) != 20 { // 12 + 6 = 18 -> aligned to 20
+		t.Fatalf("len(buf32) = %d; want 20", len(buf32))
+	}
+	if buf32[0] != 0 {
+		t.Fatalf("32-bit ReplaceIfExists = %d; want 0", buf32[0])
+	}
+	if got := binary.LittleEndian.Uint32(buf32[4:8]); got != uint32(handle32) {
+		t.Fatalf("32-bit RootDirectory = %#x; want %#x", got, handle32)
+	}
+	if got := binary.LittleEndian.Uint32(buf32[8:12]); got != 6 {
+		t.Fatalf("32-bit FileNameLength = %d; want 6", got)
+	}
+
+	// Empty and NUL-containing names must be rejected.
+	if _, err := encodeWindowsFileRenameInfo(handle64, "", 8); err == nil {
+		t.Fatal("empty name was accepted")
+	}
+	if _, err := encodeWindowsFileRenameInfo(handle64, "a\x00b", 8); err == nil {
+		t.Fatal("NUL-containing name was accepted")
+	}
 }
