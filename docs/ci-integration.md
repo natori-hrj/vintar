@@ -136,12 +136,14 @@ Example loopback runtime policy (`runtime-policy.json`):
 `schemas/regression-batch-report-v1.schema.json` to stdout and exits with:
 
 - `0`: all executed cases matched `not_detected` (`status: "pass"`).
-- `1`: at least one case failed its expectation (`status: "fail"`).
+- `1`: at least one case failed its expectation (`status: "fail"`); `fail` takes
+  precedence over `inconclusive` and `not_run` in mixed batches.
 - `2`: preflight, usage, input, policy, or operational error before producing a
   batch report (stdout is empty; diagnostic is on stderr).
-- `3`: at least one case was `inconclusive` (including conservative
-  `boolean_candidate`, `dbms_error_disclosed`, `timing_pattern_matched`, or
-  transport stops such as HTTP `302`/`429`/`503`).
+- `3`: no case failed (`fail == 0`), and at least one case was `inconclusive` or
+  not run (`not_run > 0`), including conservative `boolean_candidate`,
+  `dbms_error_disclosed`, `timing_pattern_matched`, or transport stops such as
+  HTTP `302`/`429`/`503`.
 - `130`: interrupted by signal.
 
 Capture stdout to a file and upload it with `if: always()` and a bounded

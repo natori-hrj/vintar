@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -65,6 +66,9 @@ func startLoopbackServer(t *testing.T, handler http.HandlerFunc) *httptest.Serve
 		t.Skipf("loopback listener unavailable: %v", err)
 	}
 	server := httptest.NewUnstartedServer(handler)
+	if server.Listener != nil {
+		_ = server.Listener.Close()
+	}
 	server.Listener = listener
 	server.Start()
 	t.Cleanup(server.Close)
@@ -213,6 +217,15 @@ synthetic_non_secret_values_confirmed = true
 
 func buildGetRuntimePolicy(t *testing.T, targetOrigin string, caseIDs []string, path string) string {
 	t.Helper()
+	pathsByCase := make(map[string]string, len(caseIDs))
+	for _, id := range caseIDs {
+		pathsByCase[id] = path
+	}
+	return buildGetRuntimePolicyByCasePath(t, targetOrigin, caseIDs, pathsByCase)
+}
+
+func buildGetRuntimePolicyByCasePath(t *testing.T, targetOrigin string, caseIDs []string, pathsByCase map[string]string) string {
+	t.Helper()
 	approvals := make([]map[string]any, 0, len(caseIDs))
 	for _, id := range caseIDs {
 		approvals = append(approvals, map[string]any{
@@ -221,7 +234,7 @@ func buildGetRuntimePolicy(t *testing.T, targetOrigin string, caseIDs []string, 
 			"credential_kind":             "api_key_header",
 			"credential_env_var":          "VINTAR_E2E_CREDENTIAL",
 			"method":                      "GET",
-			"path":                        path,
+			"path":                        pathsByCase[id],
 			"origin":                      targetOrigin,
 			"allowed_environment_classes": []string{"isolated_test"},
 		})
@@ -577,23 +590,32 @@ func TestSQLIEndToEndOpenAPIToLoopback(t *testing.T) {
 		gen := generateE2ECasesViaCLI(t, root, binary, server.URL)
 		validPolicy := buildGetRuntimePolicy(t, server.URL, gen.allCaseIDs, "/items")
 
-		// Approval mismatch (wrong path in runtime policy).
-		wrongPathPolicy := buildGetRuntimePolicy(t, server.URL, gen.allCaseIDs, "/other")
+		// Approval mismatch on a later case in batch order while earlier cases are
+		// validly approved: proves the entire batch is validated before any send.
+		orderedIDs := append([]string(nil), gen.allCaseIDs...)
+		slices.Sort(orderedIDs)
+		partialMismatchPaths := make(map[string]string, len(orderedIDs))
+		for _, id := range orderedIDs {
+			partialMismatchPaths[id] = "/items"
+		}
+		partialMismatchPaths[orderedIDs[len(orderedIDs)-1]] = "/other"
+		wrongPathPolicy := buildGetRuntimePolicyByCasePath(t, server.URL, orderedIDs, partialMismatchPaths)
 		got := runProductWithEnvTimeout(t, binary, gen.cwd, 15*time.Second, baseEnv(server.URL, wrongPathPolicy),
 			"sqli", "verify", "--cases", gen.outputDir, "--authorized",
 		)
 		assertRedacted(t, got)
 		if got.code != 2 || got.stdout != "" || !strings.HasPrefix(got.stderr, "Error: operation: ") || requests.Load() != 0 {
-			t.Fatalf("approval mismatch was not rejected before send: requests=%d result=%+v", requests.Load(), got)
+			t.Fatalf("later-case approval mismatch was not rejected before send: requests=%d result=%+v", requests.Load(), got)
 		}
 
-		// Non-loopback target origin.
+		// Non-loopback target origin must fail on the loopback restriction itself,
+		// not merely on a case/target origin mismatch.
 		got = runProductWithEnvTimeout(t, binary, gen.cwd, 15*time.Second, baseEnv("https://example.invalid", validPolicy),
 			"sqli", "verify", "--cases", gen.outputDir, "--authorized",
 		)
 		assertRedacted(t, got)
-		if got.code != 2 || got.stdout != "" || !strings.HasPrefix(got.stderr, "Error: input: ") || requests.Load() != 0 {
-			t.Fatalf("non-loopback target was not rejected before send: requests=%d result=%+v", requests.Load(), got)
+		if got.code != 2 || got.stdout != "" || !strings.Contains(got.stderr, "Error: input: target origin must be exact IPv4 or IPv6 loopback") || requests.Load() != 0 {
+			t.Fatalf("non-loopback target was not rejected with loopback diagnostic before send: requests=%d result=%+v", requests.Load(), got)
 		}
 
 		// Budget overflow (19-request generated batch vs --max-requests 18).
