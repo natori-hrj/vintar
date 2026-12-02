@@ -32,6 +32,7 @@ func TestRunFailuresAreClassifiedAndRedacted(t *testing.T) {
 		{"missing sqli subcommand", []string{"sqli"}, "usage"},
 		{"unknown sqli subcommand", []string{"sqli", secret}, "usage"},
 		{"missing sqli generate flags", []string{"sqli", "generate", "--spec", secret}, "usage"},
+		{"conflicting sqli generate modes", []string{"sqli", "generate", "--spec", "s.json", "--draft", "d.json", "--inventory", "i.json", "--answers", "a.json", "--review", "r.json", "--config", "c.toml", "--output-dir", "out"}, "usage"},
 		{"empty sqli generate flag", []string{"sqli", "generate", "--spec=", "--draft", "d.json", "--answers", "a.json", "--review", "r.json", "--config", "c.toml", "--output-dir", "out"}, "usage"},
 		{"unexpected sqli generate operand", []string{"sqli", "generate", "--spec", "s.json", "--draft", "d.json", "--answers", "a.json", "--review", "r.json", "--config", "c.toml", "--output-dir", "out", secret}, "usage"},
 		{"invalid duration", []string{"http", "send", "--timeout", secret, "GET", target}, "usage"},

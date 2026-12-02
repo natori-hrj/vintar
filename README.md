@@ -133,12 +133,14 @@ failure, and `130` for interruption.
 
 ## Generate reviewed SQLi cases offline
 
-`vintar sqli generate` consumes the current OpenAPI specification, draft bundle,
-answers, `review-draft` output, and a version 1 generation config to publish a
-complete directory of executable Case Schema v2 GET/query files plus
+`vintar sqli generate` consumes the current OpenAPI specification, reviewed
+discovery artifacts (`--draft` + `review-draft` for GET/query, or `--inventory` +
+`review-post-json` for POST JSON), answers, and a version 1 generation config to
+publish a complete directory of executable Case Schema v2 files plus
 `manifest-v1.json`:
 
 ```sh
+# GET/query
 vintar sqli generate \
   --spec openapi.yaml \
   --draft drafts/drafts.json \
@@ -146,6 +148,15 @@ vintar sqli generate \
   --review review.json \
   --config generation.toml \
   --output-dir cases
+
+# POST JSON (no_side_effect in isolated_test only)
+vintar sqli generate \
+  --spec openapi.yaml \
+  --inventory post-inventory.json \
+  --answers post-answers.json \
+  --review post-review.json \
+  --config post-generation.toml \
+  --output-dir post-cases
 ```
 
 Boolean (`sqli.boolean`), Error (`sqli.error`), and Time (`sqli.time`) checks
