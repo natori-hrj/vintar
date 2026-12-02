@@ -1,5 +1,23 @@
 # Changelog
 
+## [0.8.0] - 2026-12-02
+
+- Define the GET/query Case Schema v2 generation contract and versioned
+  Boolean, Error, and Time probe profiles (`mysql`, `postgresql`, `sqlite` for
+  `string-quoted` and `numeric` contexts).
+- Add offline, deterministic Case Schema v2 generation for reviewed GET/query
+  (`--draft`) and POST JSON (`--inventory`, `no_side_effect` in `isolated_test`
+  only) inputs via the unified `vintar sqli generate` CLI with atomic directory
+  publication, manifest provenance, and full authentication freshness binding.
+- Add end-to-end OpenAPI-to-loopback acceptance tests for both GET/query and
+  POST JSON workflows covering public schema validation, exit codes `0`/`1`/`3`,
+  pre-send rejections (`exit 2`), non-retry/no-redirect/no-proxy guarantees,
+  and secret/body redaction.
+- Document pinned versions, loopback runtime policy, synthetic secret
+  injection, exit codes, and report retention in `docs/ci-integration.md`.
+- Fix PowerShell completion so subcommand candidates stop being suggested once
+  the cursor moves past the third word.
+
 ## [0.7.4] - 2026-11-30
 
 - Add signed amd64 and arm64 Debian and RPM packages to GitHub Releases.
