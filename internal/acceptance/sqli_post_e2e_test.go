@@ -586,6 +586,44 @@ func TestSQLIPostJSONEndToEnd(t *testing.T) {
 		_ = parseAndValidateBatchReport(t, root, got.stdout)
 	})
 
+	// 6b. POST requests are never retried automatically on transport error (connection drop after receiving body).
+	t.Run("no-retry-on-connection-drop", func(t *testing.T) {
+		t.Parallel()
+		var requests atomic.Int64
+		server := startLoopbackServer(t, func(w http.ResponseWriter, r *http.Request) {
+			requests.Add(1)
+			body, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Errorf("read POST body before drop: %v", err)
+				return
+			}
+			assertPostBodyPreservesTypes(t, body)
+			hj, ok := w.(http.Hijacker)
+			if !ok {
+				t.Errorf("response writer does not support hijacking")
+				return
+			}
+			conn, _, err := hj.Hijack()
+			if err != nil {
+				t.Errorf("hijack connection: %v", err)
+				return
+			}
+			_ = conn.Close()
+		})
+
+		gen := generatePostE2ECasesViaCLI(t, root, binary, server.URL, "not_detected")
+		boolCase := gen.casesByTy["sqli.boolean"]
+		policy := buildPostRuntimePolicy(t, server.URL, []string{boolCase.id}, "/items/search", gen.operationDefinitionSHA256, gen.baselineBodySHA256)
+
+		got := runProductWithEnvTimeout(t, binary, gen.cwd, 30*time.Second, baseEnv(server.URL, policy),
+			"sqli", "verify", "--cases", boolCase.file, "--authorized", "--rps", "10",
+		)
+		assertPostRedacted(t, got)
+		if got.code != 2 || got.stdout != "" || !strings.HasPrefix(got.stderr, "Error: operation: ") || requests.Load() != 1 {
+			t.Fatalf("POST connection drop triggered retry or unexpected result: requests=%d result=%+v", requests.Load(), got)
+		}
+	})
+
 	// 7. Preflight rejections (0 requests sent): later-case approval mismatch, non-loopback target, budget overflow.
 	t.Run("preflight-rejections", func(t *testing.T) {
 		t.Parallel()

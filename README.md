@@ -161,8 +161,35 @@ vintar sqli generate \
 
 Boolean (`sqli.boolean`), Error (`sqli.error`), and Time (`sqli.time`) checks
 are selected explicitly in `--config` alongside a versioned probe profile (see
-the [generation contract](docs/sqli-get-query-generation-contract.md) and
-[probe profiles](docs/sqli-probe-profiles.md)). All paths must be
+[probe profiles](docs/sqli-probe-profiles.md) and, for GET/query `input_id`
+configs, the [GET/query generation contract](docs/sqli-get-query-generation-contract.md)).
+POST JSON configs use `candidate_id` (from `review-post-json`), require
+`environment_class = "isolated_test"`, an explicit `expected_verdict`, and
+`injection.mode = "replace"`:
+
+```toml
+config_version = 1
+candidate_id = "post-json-candidate-..."
+identity_id = "reviewed-user"
+environment_class = "isolated_test"
+expected_verdict = "not_detected"
+profile = "postgresql.string-quoted.v1"
+checks = ["sqli.boolean", "sqli.error", "sqli.time"]
+
+[target]
+url = "http://127.0.0.1:8080/items/search"
+allowed_origin = "http://127.0.0.1:8080"
+
+[injection]
+mode = "replace"
+
+[review]
+side_effect = "no_side_effect"
+side_effect_confirmed = true
+synthetic_non_secret_values_confirmed = true
+```
+
+All paths must be
 workspace-relative and link-free. Existing identical output directories are
 reused; different existing directories (including empty directories) and unsafe
 links are never overwritten. Generation is strictly offline: it performs no

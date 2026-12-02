@@ -310,6 +310,20 @@ func TestGeneratePostJSONCasesRejections(t *testing.T) {
 		})
 	}
 
+	t.Run("top-level security change rejected", func(t *testing.T) {
+		securedSpec := bytes.Replace(
+			spec,
+			[]byte(`"paths": {`),
+			[]byte(`"components": {"securitySchemes": {"apiKey": {"type": "apiKey", "in": "header", "name": "X-API-Key"}}}, "security": [{"apiKey": []}], "paths": {`),
+			1,
+		)
+		if _, err := GeneratePostJSONCases(t.Context(), securedSpec, "openapi.json", inventory, answers, review, config); err == nil {
+			t.Fatal("expected top-level security change to be rejected")
+		} else if !strings.Contains(err.Error(), "authentication requirements changed") {
+			t.Fatalf("unexpected error for top-level security change: %v", err)
+		}
+	})
+
 	t.Run("cancelled context", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		cancel()

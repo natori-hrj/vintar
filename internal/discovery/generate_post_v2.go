@@ -139,6 +139,9 @@ func GeneratePostJSONCases(ctx context.Context, spec []byte, source string, inve
 	if err != nil {
 		return GeneratedCaseSet{}, err
 	}
+	if err := verifyPostInventoryAuthFresh(inventory, candidate.ID, operation.Auth); err != nil {
+		return GeneratedCaseSet{}, err
+	}
 	if cfg.targetPath != operation.Path {
 		return GeneratedCaseSet{}, errors.New("Target URL path does not match the reviewed POST JSON operation path.")
 	}
@@ -575,4 +578,58 @@ func canonicalJSONEqual(a, b []byte) (bool, error) {
 		return false, err
 	}
 	return bytes.Equal(ba.Bytes(), bb.Bytes()), nil
+}
+
+func verifyPostInventoryAuthFresh(inventory []byte, candidateID string, currentAuth postAuth) error {
+	const errAuthChanged = "POST JSON operation authentication requirements changed since inventory. Regenerate the inventory with vintar inventory-post-json and re-review the candidate."
+	supplied, err := strictjson.Parse(inventory)
+	if err != nil {
+		return errPostStaleInventory
+	}
+	root, ok := supplied.(map[string]any)
+	if !ok {
+		return errPostStaleInventory
+	}
+	operations, ok := root["operations"].([]any)
+	if !ok {
+		return errPostStaleInventory
+	}
+	currentBytes, err := json.Marshal(currentAuth)
+	if err != nil {
+		return errPostStaleInventory
+	}
+	matches := 0
+	for _, rawOp := range operations {
+		row, ok := rawOp.(map[string]any)
+		if !ok {
+			return errPostStaleInventory
+		}
+		claims, ok := row["review_candidates"].([]any)
+		if !ok {
+			return errPostStaleInventory
+		}
+		for _, rawClaim := range claims {
+			claim, _ := rawClaim.(map[string]any)
+			if claim["candidate_id"] != candidateID {
+				continue
+			}
+			matches++
+			suppliedAuth, exists := row["auth"]
+			if !exists {
+				return errors.New(errAuthChanged)
+			}
+			var suppliedBuf bytes.Buffer
+			if err := strictjson.NewEncoder(&suppliedBuf, nil).Value(suppliedAuth); err != nil {
+				return errors.New(errAuthChanged)
+			}
+			equal, err := canonicalJSONEqual(suppliedBuf.Bytes(), currentBytes)
+			if err != nil || !equal {
+				return errors.New(errAuthChanged)
+			}
+		}
+	}
+	if matches != 1 {
+		return errPostStaleInventory
+	}
+	return nil
 }
