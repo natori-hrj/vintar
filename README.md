@@ -4,15 +4,16 @@ Vintar's Go implementation inventories local OpenAPI specifications and
 produces offline review artifacts. It also includes a single-request HTTP
 inspection command and shell completion generation.
 
-**v0.7.0 was the first Go release.** The current v0.7.4 release is not a
+**v0.7.0 was the first Go release.** The current v0.8.0 release is not a
 drop-in replacement for
 [the Python v0.6.0 release](https://github.com/natori-hrj/vintar/tree/v0.6.0).
-`materialize-post-json-case` is unavailable.
+`materialize-post-json-case` is unavailable (use `vintar sqli generate --inventory`
+for reviewed POST JSON Case Schema v2 generation).
 
 Install the released module with Go 1.26.0 or newer:
 
 ```sh
-CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.7.4
+CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.8.0
 ```
 
 Vintar publishes checksum-verified binaries using the same GitHub Release
@@ -20,7 +21,7 @@ pattern as Trivy. Install the current release without a Go toolchain with:
 
 ```sh
 curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
-  | sh -s -- -b ./bin v0.7.4
+  | sh -s -- -b ./bin v0.8.0
 ```
 
 Use an explicit tag in automation. See the [distribution guide](docs/distribution.md)
@@ -33,8 +34,8 @@ Homebrew users can install from the official tap:
 brew install natori-hrj/tap/vintar
 ```
 
-The v0.7.4 release adds signed Debian and RPM packages and a multi-platform
-GHCR image from the same verified build. See the
+Signed Debian and RPM packages and a multi-platform GHCR image are published
+from the same verified build. See the
 [distribution guide](docs/distribution.md#package-manager-installation) for
 package commands and container verification.
 
@@ -50,7 +51,7 @@ vintar version
 vintar --help
 ```
 
-`vintar version` reports `Vintar v0.7.4`. To identify
+`vintar version` reports `Vintar v0.8.0`. To identify
 the actual checkout used for a build, see the
 [distribution guide](docs/distribution.md).
 
@@ -131,6 +132,78 @@ does not establish how the observations were obtained. Exit codes are `0` for
 pass, `1` for fail, `3` for inconclusive, `2` for a rejected input or I/O
 failure, and `130` for interruption.
 
+## Generate reviewed SQLi cases offline
+
+`vintar sqli generate` consumes the current OpenAPI specification, reviewed
+discovery artifacts (`--draft` + `review-draft` for GET/query, or `--inventory` +
+`review-post-json` for POST JSON), answers, and a version 1 generation config to
+publish a complete directory of executable Case Schema v2 files plus
+`manifest-v1.json`:
+
+```sh
+# GET/query
+vintar sqli generate \
+  --spec openapi.yaml \
+  --draft drafts/drafts.json \
+  --answers answers.json \
+  --review review.json \
+  --config generation.toml \
+  --output-dir cases
+
+# POST JSON (no_side_effect in isolated_test only)
+vintar sqli generate \
+  --spec openapi.yaml \
+  --inventory post-inventory.json \
+  --answers post-answers.json \
+  --review post-review.json \
+  --config post-generation.toml \
+  --output-dir post-cases
+```
+
+Boolean (`sqli.boolean`), Error (`sqli.error`), and Time (`sqli.time`) checks
+are selected explicitly in `--config` alongside a versioned probe profile (see
+[probe profiles](docs/sqli-probe-profiles.md) and, for GET/query `input_id`
+configs, the [GET/query generation contract](docs/sqli-get-query-generation-contract.md)).
+POST JSON configs use `candidate_id` (from `review-post-json`), require
+`environment_class = "isolated_test"`, an explicit `expected_verdict`, and
+`injection.mode = "replace"`:
+
+```toml
+config_version = 1
+candidate_id = "post-json-candidate-..."
+identity_id = "reviewed-user"
+environment_class = "isolated_test"
+expected_verdict = "not_detected"
+profile = "postgresql.string-quoted.v1"
+checks = ["sqli.boolean", "sqli.error", "sqli.time"]
+
+[target]
+url = "http://127.0.0.1:8080/items/search"
+allowed_origin = "http://127.0.0.1:8080"
+
+[injection]
+mode = "replace"
+
+[review]
+side_effect = "no_side_effect"
+side_effect_confirmed = true
+synthetic_non_secret_values_confirmed = true
+```
+
+All paths must be
+workspace-relative and link-free. Existing identical output directories are
+reused; different existing directories (including empty directories) and unsafe
+links are never overwritten. Generation is strictly offline: it performs no
+network access, credential resolution, runtime-policy loading, or implicit
+execution.
+
+On success, stdout receives one compact JSON summary
+(`report_type: "sqli_case_generation_summary"`) and stderr stays empty.
+Diagnostics are written only to stderr without echoing supplied values or
+paths. Exit codes are `0` for success, `2` for rejected usage/input,
+conflicting output, or I/O failure (`Error: usage:`, `Error: input:`, or
+`Error: operation:`), and `130` for interruption (`Error: interrupted:`).
+
 ## Execute reviewed SQLi cases against loopback
 
 `sqli verify` is the active verification entry point for an explicitly
@@ -160,6 +233,11 @@ performing network access. Run `vintar materialize-case --help` for the required
 paths. Existing identical output is reused; different existing content is not
 overwritten. If a concurrent publication is still finishing, retry once it
 has completed.
+
+For executable Case Schema v2 GET/query cases, use `vintar sqli generate`
+governed by the
+[offline generation contract](docs/sqli-get-query-generation-contract.md);
+`materialize-case` continues to emit only Case Schema v1.
 
 ## Inspect one HTTP response
 

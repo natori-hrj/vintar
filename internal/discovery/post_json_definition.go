@@ -85,7 +85,14 @@ func (d *postDocument) operationDigest(operation map[string]any, pointer string,
 		}
 		b.active[p] = true
 	}
+	rawSecurity, hasSecurity := operation["security"]
+	if !hasSecurity {
+		rawSecurity, hasSecurity = d.root["security"]
+	}
 	keys := []string{"operation", "path_parameters", "path_servers", "path_extensions"}
+	if hasSecurity {
+		keys = append(keys, "effective_security", "security_schemes")
+	}
 	err := out.Object(keys, func(key string) error {
 		switch key {
 		case "operation":
@@ -100,6 +107,15 @@ func (d *postDocument) operationDigest(operation map[string]any, pointer string,
 				return out.Value(servers)
 			}
 			return out.Value([]any{})
+		case "effective_security":
+			return out.Value(rawSecurity)
+		case "security_schemes":
+			referenced := referencedSecuritySchemes(rawSecurity)
+			components, _ := d.root["components"].(map[string]any)
+			schemes, _ := components["securitySchemes"].(map[string]any)
+			return out.FilteredMap(schemes, func(k string) bool { return referenced[k] }, func(k string) error {
+				return out.Value(schemes[k])
+			})
 		default: // path_extensions
 			return out.FilteredMap(pathItem, postPathExtension, func(k string) error {
 				shape := postDefinitionShape{postPathDef, 0}
@@ -121,6 +137,18 @@ func (d *postDocument) operationDigest(operation map[string]any, pointer string,
 
 func postPathExtension(key string) bool {
 	return strings.HasPrefix(key, "x-") || strings.HasPrefix(key, "X-")
+}
+
+func referencedSecuritySchemes(rawSecurity any) map[string]bool {
+	list, _ := rawSecurity.([]any)
+	referenced := make(map[string]bool)
+	for _, entry := range list {
+		req, _ := entry.(map[string]any)
+		for name := range req {
+			referenced[name] = true
+		}
+	}
+	return referenced
 }
 
 func (b *postDefinition) child(raw any, pointer, key string, shape postDefinitionShape) error {

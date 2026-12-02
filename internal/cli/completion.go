@@ -22,6 +22,8 @@ func runCompletion(i invocation, args []string) int {
     local choices="%s"
     if (( COMP_CWORD == 2 )) && [[ ${COMP_WORDS[1]} == http ]]; then
         choices=send
+    elif (( COMP_CWORD == 2 )) && [[ ${COMP_WORDS[1]} == sqli ]]; then
+        choices="generate verify"
     elif (( COMP_CWORD != 1 )); then
         return
     fi
@@ -35,6 +37,8 @@ complete -o default -F _vintar_complete vintar
         compadd -- %s
     elif (( CURRENT == 3 )) && [[ $words[2] == http ]]; then
         compadd -- send
+    elif (( CURRENT == 3 )) && [[ $words[2] == sqli ]]; then
+        compadd -- generate verify
     else
         _files
     fi
@@ -44,6 +48,7 @@ compdef _vintar_complete vintar
 	case "fish":
 		script = fmt.Sprintf(`complete -c vintar -n '__fish_use_subcommand' -a '%s'
 complete -c vintar -n '__fish_seen_subcommand_from http' -a send
+complete -c vintar -n '__fish_seen_subcommand_from sqli; and not __fish_seen_subcommand_from generate verify' -a 'generate verify'
 `, words)
 	case "powershell", "pwsh":
 		script = fmt.Sprintf(`Register-ArgumentCompleter -Native -CommandName vintar -ScriptBlock {
@@ -51,8 +56,14 @@ complete -c vintar -n '__fish_seen_subcommand_from http' -a send
     $choices = '%s' -split ' '
     $words = $commandAst.CommandElements
     if ($words.Count -ge 2 -and $words[1].Extent.EndOffset -lt $cursorPosition) {
-        if ($words[1].Extent.Text -ne 'http' -or $words.Count -gt 3) { return }
-        $choices = @('send')
+        if ($words.Count -gt 3 -or ($words.Count -eq 3 -and $words[2].Extent.EndOffset -lt $cursorPosition)) { return }
+        if ($words[1].Extent.Text -eq 'http') {
+            $choices = @('send')
+        } elseif ($words[1].Extent.Text -eq 'sqli') {
+            $choices = @('generate', 'verify')
+        } else {
+            return
+        }
     }
     foreach ($choice in $choices) {
         if ($choice.StartsWith($wordToComplete, [StringComparison]::Ordinal)) {

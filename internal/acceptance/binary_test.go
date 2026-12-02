@@ -87,7 +87,12 @@ func runProduct(t *testing.T, binary, cwd string, args ...string) invocation {
 
 func runProductWithEnv(t *testing.T, binary, cwd string, env []string, args ...string) invocation {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	return runProductWithEnvTimeout(t, binary, cwd, 10*time.Second, env, args...)
+}
+
+func runProductWithEnvTimeout(t *testing.T, binary, cwd string, timeout time.Duration, env []string, args ...string) invocation {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, binary, args...)
 	cmd.Dir = cwd
@@ -131,6 +136,7 @@ func TestProductBinary(t *testing.T) {
 	t.Run("discover-limits", func(t *testing.T) { checkDiscoveryLimits(t, binary) })
 	t.Run("review-draft-offline", func(t *testing.T) { checkReviewDraftCLI(t, root, binary) })
 	t.Run("materialize-case-offline", func(t *testing.T) { checkMaterializeCaseCLI(t, binary) })
+	t.Run("sqli-generate-offline", func(t *testing.T) { checkSQLIGenerateCLI(t, root, binary) })
 	t.Run("offline-artifact-schemas", func(t *testing.T) { checkOfflineArtifactSchemas(t, root, binary) })
 	t.Run("inventory-post-json-offline", func(t *testing.T) { checkPostInventoryCLI(t, root, binary) })
 	t.Run("review-post-json-offline", func(t *testing.T) { checkPostReviewCLI(t, root, binary) })
@@ -197,6 +203,8 @@ func TestProductBinary(t *testing.T) {
 		{"send-help", []string{"http", "send", "--help"}, 0, []string{"METHOD URL", "-timeout", "-header"}},
 		{"discover-help", []string{"discover", "--help"}, 0, []string{"-spec", "-output", "-drafts-dir"}},
 		{"verify-help", []string{"verify", "--help"}, 0, []string{"-cases", "-observations", "-authorized", "saved"}},
+		{"sqli-root-help", []string{"sqli", "--help"}, 0, []string{"generate", "verify"}},
+		{"sqli-generate-help", []string{"sqli", "generate", "--help"}, 0, []string{"-spec", "-draft", "-answers", "-review", "-config", "-output-dir"}},
 		{"sqli-help", []string{"sqli", "verify", "--help"}, 0, []string{"-cases", "-authorized", "-max-requests", "-time-deadline"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -219,7 +227,7 @@ func TestProductBinary(t *testing.T) {
 
 	t.Run("version", func(t *testing.T) {
 		got := runProduct(t, binary, t.TempDir(), "version")
-		want := invocation{stdout: "Vintar v0.7.4\n"}
+		want := invocation{stdout: "Vintar v0.8.0\n"}
 		if got != want {
 			t.Fatalf("version: got %+v; want %+v", got, want)
 		}
@@ -230,6 +238,7 @@ func TestProductBinary(t *testing.T) {
 		for _, shell := range []string{"bash", "zsh", "fish", "powershell"} {
 			got := runProduct(t, binary, cwd, "completion", shell)
 			if got.code != 0 || got.stderr != "" || !strings.Contains(got.stdout, "discover") ||
+				!strings.Contains(got.stdout, "sqli") || !strings.Contains(got.stdout, "generate") || !strings.Contains(got.stdout, "verify") ||
 				strings.Contains(got.stdout, "_VINTAR_COMPLETE") {
 				t.Fatalf("completion for %s: %+v", shell, got)
 			}

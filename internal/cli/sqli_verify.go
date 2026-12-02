@@ -40,15 +40,23 @@ type activeOptions struct {
 }
 
 func runSQLI(i invocation, args []string) int {
-	const help = "Usage: vintar sqli verify [OPTIONS]\n\nCommands:\n  verify  Execute reviewed cases against an authorized loopback target.\n"
+	const help = "Usage: vintar sqli COMMAND [OPTIONS]\n\nCommands:\n  generate  Generate reviewed Case Schema v2 files offline.\n  verify    Execute reviewed cases against an authorized loopback target.\n"
 	if len(args) == 1 && isHelp(args[0]) {
 		return writeText(i.stdout, i.stderr, help, 0)
 	}
-	if len(args) == 0 || args[0] != "verify" {
-		return diagnostic(i.stderr, badUsage, "expected sqli verify; see vintar sqli --help")
+	if len(args) == 0 {
+		return diagnostic(i.stderr, badUsage, "expected sqli generate or sqli verify; see vintar sqli --help")
 	}
-	i.command = command{name: "sqli verify", summary: "Execute reviewed cases against an authorized loopback target."}
-	return runSQLIVerify(i, args[1:])
+	switch args[0] {
+	case "generate":
+		i.command = command{name: "sqli generate", summary: "Generate reviewed Case Schema v2 files offline."}
+		return runSQLIGenerate(i, args[1:])
+	case "verify":
+		i.command = command{name: "sqli verify", summary: "Execute reviewed cases against an authorized loopback target."}
+		return runSQLIVerify(i, args[1:])
+	default:
+		return diagnostic(i.stderr, badUsage, "expected sqli generate or sqli verify; see vintar sqli --help")
+	}
 }
 
 func runSQLIVerify(i invocation, args []string) int {

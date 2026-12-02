@@ -52,6 +52,129 @@ may select a local copy of the pinned scanner archive; it is still verified.
 Findings report commit IDs (for history scans), line numbers and rule IDs.
 Matching text and filenames are withheld because either can carry secrets.
 
+## Running SQLi regression verification in CI
+
+Run `vintar sqli verify` only against an isolated loopback service (such as an
+ephemeral local container or loopback test server bound to `127.0.0.1` or
+`[::1]`). Do not point CI jobs at production or public Internet targets.
+
+### 1. Generate and commit reviewed cases offline
+
+Generate GET/query Case Schema v2 files offline using the public CLI and a
+versioned probe profile (for example `postgresql.string-quoted.v1`), then commit
+the reviewed cases and manifest under version control:
+
+```sh
+vintar discover --spec openapi.json --output inventory.json
+vintar discover --spec openapi.json --selection selection.toml --drafts-dir drafts
+vintar review-draft --spec openapi.json --draft drafts/drafts.json --input-id <input-id> --answers answers.json --output review.json
+vintar sqli generate \
+  --spec openapi.json \
+  --draft drafts/drafts.json \
+  --answers answers.json \
+  --review review.json \
+  --config generation.toml \
+  --output-dir cases/items-q
+```
+
+Case files and `generation.toml` are inert inputs and must never contain real
+credentials or execution authority.
+
+### 2. Pin versions, runtime policy, and synthetic credentials
+
+- **Pin Vintar and actions**: install an exact Vintar release verified by its
+  published SHA-256 checksum (see the [distribution guide](distribution.md)) and
+  pin every GitHub Action to a full commit SHA.
+- **Supply a closed runtime policy**: pass `VINTAR_RUNTIME_POLICY_FILE` (or
+  `VINTAR_RUNTIME_POLICY_JSON`) containing exact per-case `GET` approvals bound
+  to the loopback origin (`VINTAR_TARGET_ORIGIN=http://127.0.0.1:18080`) and
+  explicit request, rate, timeout, response-size, and timing ceilings.
+- **Inject synthetic credentials via CI secrets**: map an ephemeral test-only
+  credential from your CI secret store to the environment variable named in the
+  runtime policy (`env_var` / `credential_env_var`). Vintar never writes
+  credentials or response bodies into reports or diagnostics.
+
+Example loopback runtime policy (`runtime-policy.json`):
+
+```json
+{
+  "schema_version": 1,
+  "policy_type": "post_json_execution",
+  "identities": [
+    {
+      "identity_id": "reviewed-user",
+      "credential_kind": "api_key_header",
+      "env_var": "VINTAR_TEST_API_KEY",
+      "header_name": "X-Vintar-Test-Key"
+    }
+  ],
+  "approvals": [
+    {
+      "case_id": "case-...",
+      "identity_id": "reviewed-user",
+      "credential_kind": "api_key_header",
+      "credential_env_var": "VINTAR_TEST_API_KEY",
+      "method": "GET",
+      "path": "/items",
+      "origin": "http://127.0.0.1:18080",
+      "allowed_environment_classes": ["isolated_test"]
+    }
+  ],
+  "limits": {
+    "max_requests": 48,
+    "max_requests_per_second": 2,
+    "max_timeout_seconds": 5,
+    "max_response_size": 65536,
+    "max_time_execution_seconds": 60
+  }
+}
+```
+
+### 3. Exit codes and report artifact retention
+
+`vintar sqli verify` writes a single JSON batch report conforming to
+`schemas/regression-batch-report-v1.schema.json` to stdout and exits with:
+
+- `0`: all executed cases matched `not_detected` (`status: "pass"`).
+- `1`: at least one case failed its expectation (`status: "fail"`); `fail` takes
+  precedence over `inconclusive` and `not_run` in mixed batches.
+- `2`: preflight, usage, input, policy, or operational error before producing a
+  batch report (stdout is empty; diagnostic is on stderr).
+- `3`: no case failed (`fail == 0`), and at least one case was `inconclusive` or
+  not run (`not_run > 0`), including conservative `boolean_candidate`,
+  `dbms_error_disclosed`, `timing_pattern_matched`, or transport stops such as
+  HTTP `302`/`429`/`503`.
+- `130`: interrupted by signal.
+
+Capture stdout to a file and upload it with `if: always()` and a bounded
+`retention-days` value so failed and inconclusive runs remain auditable without
+indefinite retention:
+
+```yaml
+- name: Run SQLi regression verification against isolated loopback target
+  env:
+    VINTAR_TARGET_ORIGIN: http://127.0.0.1:18080
+    VINTAR_RUNTIME_POLICY_FILE: ci/runtime-policy.json
+    VINTAR_TEST_API_KEY: ${{ secrets.VINTAR_LOOPBACK_TEST_API_KEY }}
+  run: |
+    vintar sqli verify \
+      --cases cases/items-q \
+      --authorized \
+      --max-requests 48 \
+      --rps 2 \
+      --timeout 5 \
+      --time-deadline 60 > sqli-report.json
+
+- name: Upload SQLi batch report
+  if: always()
+  uses: actions/upload-artifact@<pinned-commit-sha>
+  with:
+    name: vintar-sqli-report
+    path: sqli-report.json
+    if-no-files-found: ignore
+    retention-days: 14
+```
+
 ## Release boundary
 
 Starting with v0.7.3, a final tagged release runs the full CI gate and then

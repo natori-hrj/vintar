@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-var version = "v0.7.4"
+var version = "v0.8.0"
 
 type failure string
 
@@ -36,7 +36,7 @@ func commands() []command {
 		{"review-post-json", "Review a POST JSON candidate offline.", "", runOffline},
 		{"verify", "Evaluate saved observations offline.", "", runVerify},
 		{"materialize-case", "Materialize one reviewed inert case offline.", "", runMaterializeCase},
-		{"sqli", "Run reviewed SQL injection verification cases.", "verify", runSQLI},
+		{"sqli", "Generate or run reviewed SQL injection regression cases.", "generate|verify", runSQLI},
 		{"http", "Inspect one HTTP response.", "send", runHTTP},
 		{"completion", "Write a shell completion script to stdout.", "SHELL", runCompletion},
 	}
