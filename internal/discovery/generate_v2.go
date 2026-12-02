@@ -54,6 +54,7 @@ type GeneratedCaseSet struct {
 	Cases        []GeneratedCase
 	ReviewSHA256 string
 	InputID      string
+	CandidateID  string
 	ProfileID    string
 }
 
