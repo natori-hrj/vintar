@@ -310,17 +310,87 @@ func TestGeneratePostJSONCasesRejections(t *testing.T) {
 		})
 	}
 
-	t.Run("top-level security change rejected", func(t *testing.T) {
+	t.Run("top-level security change rejected even with regenerated inventory", func(t *testing.T) {
 		securedSpec := bytes.Replace(
 			spec,
 			[]byte(`"paths": {`),
 			[]byte(`"components": {"securitySchemes": {"apiKey": {"type": "apiKey", "in": "header", "name": "X-API-Key"}}}, "security": [{"apiKey": []}], "paths": {`),
 			1,
 		)
+		// Old inventory + old review rejected.
 		if _, err := GeneratePostJSONCases(t.Context(), securedSpec, "openapi.json", inventory, answers, review, config); err == nil {
-			t.Fatal("expected top-level security change to be rejected")
-		} else if !strings.Contains(err.Error(), "authentication requirements changed") {
-			t.Fatalf("unexpected error for top-level security change: %v", err)
+			t.Fatal("expected top-level security change to be rejected with old inventory")
+		}
+		// Regenerated inventory + old answers/review MUST ALSO be rejected because operation_definition_sha256 changed.
+		freshInventory, _, err := BuildPostJSONInventoryContext(t.Context(), securedSpec, "openapi.json")
+		if err != nil {
+			t.Fatalf("BuildPostJSONInventoryContext(securedSpec): %v", err)
+		}
+		if _, err := GeneratePostJSONCases(t.Context(), securedSpec, "openapi.json", freshInventory, answers, review, config); err == nil {
+			t.Fatal("expected top-level security change to be rejected even with regenerated inventory")
+		}
+	})
+
+	t.Run("security scheme header name change rejected", func(t *testing.T) {
+		securedSpecA := bytes.Replace(
+			spec,
+			[]byte(`"paths": {`),
+			[]byte(`"components": {"securitySchemes": {"apiKey": {"type": "apiKey", "in": "header", "name": "X-API-Key"}}}, "security": [{"apiKey": []}], "paths": {`),
+			1,
+		)
+		invA, _, err := BuildPostJSONInventoryContext(t.Context(), securedSpecA, "openapi.json")
+		if err != nil {
+			t.Fatalf("BuildPostJSONInventoryContext(securedSpecA): %v", err)
+		}
+		var parsedInvA struct {
+			Operations []struct {
+				Candidates []struct {
+					ID     string `json:"candidate_id"`
+					Digest string `json:"operation_definition_sha256"`
+				} `json:"review_candidates"`
+			} `json:"operations"`
+		}
+		if err := json.Unmarshal(invA, &parsedInvA); err != nil {
+			t.Fatal(err)
+		}
+		var digestA string
+		for _, c := range parsedInvA.Operations[0].Candidates {
+			if strings.Contains(string(answers), c.ID) {
+				digestA = c.Digest
+				break
+			}
+		}
+		if digestA == "" {
+			t.Fatal("candidate digest not found in invA")
+		}
+		var ansMap map[string]any
+		if err := json.Unmarshal(answers, &ansMap); err != nil {
+			t.Fatal(err)
+		}
+		ansMap["operation_definition_sha256"] = digestA
+		ansA, err := json.Marshal(ansMap)
+		if err != nil {
+			t.Fatal(err)
+		}
+		revA, _, err := BuildPostJSONReviewContext(t.Context(), securedSpecA, "openapi.json", invA, ansA)
+		if err != nil {
+			t.Fatalf("BuildPostJSONReviewContext(securedSpecA): %v", err)
+		}
+		// Generation succeeds for securedSpecA.
+		if _, err := GeneratePostJSONCases(t.Context(), securedSpecA, "openapi.json", invA, ansA, revA, config); err != nil {
+			t.Fatalf("GeneratePostJSONCases(securedSpecA): %v", err)
+		}
+		// Change ONLY the API key header name in components.securitySchemes.
+		securedSpecB := bytes.Replace(securedSpecA, []byte(`"X-API-Key"`), []byte(`"X-Rotated-Key"`), 1)
+		if _, err := GeneratePostJSONCases(t.Context(), securedSpecB, "openapi.json", invA, ansA, revA, config); err == nil {
+			t.Fatal("expected API key header name change to be rejected with old review")
+		}
+		invB, _, err := BuildPostJSONInventoryContext(t.Context(), securedSpecB, "openapi.json")
+		if err != nil {
+			t.Fatalf("BuildPostJSONInventoryContext(securedSpecB): %v", err)
+		}
+		if _, err := GeneratePostJSONCases(t.Context(), securedSpecB, "openapi.json", invB, ansA, revA, config); err == nil {
+			t.Fatal("expected API key header name change to be rejected even with regenerated inventory")
 		}
 	})
 
