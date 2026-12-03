@@ -36,10 +36,14 @@ type Governor struct {
 }
 
 func NewGovernor(limits PolicyLimits) (*Governor, error) {
+	return newGovernorWithMaxDeadline(limits, 120*time.Second)
+}
+
+func newGovernorWithMaxDeadline(limits PolicyLimits, maxDeadline time.Duration) (*Governor, error) {
 	if limits.MaxRequests < 1 || limits.MaxRequests > 768 ||
 		math.IsNaN(limits.Rate) || limits.Rate < 0.1 || limits.Rate > 10 ||
 		limits.Timeout < 100*time.Millisecond || limits.Timeout > 60*time.Second ||
-		limits.Deadline < 100*time.Millisecond || limits.Deadline > 120*time.Second ||
+		limits.Deadline < 100*time.Millisecond || limits.Deadline > maxDeadline ||
 		limits.MaxResponseSize < 1 || limits.MaxResponseSize > 1<<20 {
 		return nil, errors.New("invalid execution limits")
 	}

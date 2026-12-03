@@ -106,6 +106,27 @@ func (p *AuthorizationPreflightPlan) Identities() []AuthorizationIdentityPlan {
 	return out
 }
 
+func (p *AuthorizationPreflightPlan) clone() *AuthorizationPreflightPlan {
+	if p == nil {
+		return nil
+	}
+	reservedSet := make(map[string]struct{}, len(p.reservedSet))
+	for k := range p.reservedSet {
+		reservedSet[k] = struct{}{}
+	}
+	return &AuthorizationPreflightPlan{
+		validated:        p.validated,
+		caseID:           p.caseID,
+		caseSHA256:       p.caseSHA256,
+		environmentClass: p.environmentClass,
+		limits:           p.limits,
+		plannedDuration:  p.plannedDuration,
+		reservedHeaders:  slices.Clone(p.reservedHeaders),
+		reservedSet:      reservedSet,
+		identities:       p.Identities(),
+	}
+}
+
 // Format omits plan targets, origins, and bindings from formatted diagnostics.
 func (AuthorizationPreflightPlan) Format(state fmt.State, _ rune) {
 	_, _ = io.WriteString(state, "<authorization preflight plan redacted>")
@@ -345,6 +366,7 @@ func PreflightAuthorizationCase(
 
 	reservedSet := map[string]struct{}{
 		"authorization": {},
+		"cookie":        {},
 		"host":          {},
 	}
 	identityPlans := make([]AuthorizationIdentityPlan, 0, len(caseIdentities))
