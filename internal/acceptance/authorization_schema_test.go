@@ -7,10 +7,16 @@ import (
 	"testing"
 
 	"github.com/natori-hrj/vintar/internal/authorization"
+	"github.com/natori-hrj/vintar/internal/execution"
 	"github.com/pelletier/go-toml/v2"
+	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
-const authorizationCaseSchema = "authorization-case-v1.schema.json"
+const (
+	authorizationCaseSchema   = "authorization-case-v1.schema.json"
+	authorizationPolicySchema = "authorization-execution-policy-v1.schema.json"
+	authorizationPolicyID     = "https://vintar.dev/schemas/authorization-execution-policy-v1.schema.json"
+)
 
 const authorizationCaseFixture = `
 version = 1
@@ -196,6 +202,110 @@ func TestAuthorizationCaseV1SchemaConformance(t *testing.T) {
 			}
 			if _, err := authorization.Parse([]byte(tc.src)); err == nil {
 				t.Fatalf("authorization.Parse unexpectedly accepted %s", tc.name)
+			}
+		})
+	}
+}
+
+func TestAuthorizationExecutionPolicyV1SchemaConformance(t *testing.T) {
+	root := repoRoot(t)
+	compiler := jsonschema.NewCompiler()
+	compiler.UseLoader(offlineLoader{})
+	schemaPath := "schemas/" + authorizationPolicySchema
+	schemaDoc := decodeSchemaJSON(t, schemaPath, readFixture(t, root, schemaPath))
+	if err := compiler.AddResource(authorizationPolicyID, schemaDoc); err != nil {
+		t.Fatalf("register %s: %v", schemaPath, err)
+	}
+	schema, err := compiler.Compile(authorizationPolicyID)
+	if err != nil {
+		t.Fatalf("compile %s: %v", schemaPath, err)
+	}
+
+	validPolicy := fmt.Sprintf(`{
+		"schema_version": 1,
+		"policy_type": "authorization_execution",
+		"identities": [
+			{
+				"identity_id": "tenant-a-reader",
+				"authentication": "required",
+				"credential_kind": "bearer",
+				"env_var": "VINTAR_AUTHZ_TOKEN",
+				"header_name": "Authorization",
+				"expires_at": "2026-12-03T13:00:00Z"
+			},
+			{
+				"identity_id": "public-user",
+				"authentication": "none"
+			}
+		],
+		"approvals": [
+			{
+				"case_id": "tenant-document-read",
+				"case_sha256": "%s",
+				"origin": "http://127.0.0.1:8080",
+				"environment_class": "ci-isolated",
+				"operations": [
+					{
+						"operation_id": "tenant-a-control",
+						"identity_id": "tenant-a-reader",
+						"method": "GET",
+						"path": "/documents/own",
+						"expected": "allow"
+					},
+					{
+						"operation_id": "tenant-a-deny",
+						"identity_id": "tenant-a-reader",
+						"method": "GET",
+						"path": "/documents/other",
+						"expected": "deny"
+					},
+					{
+						"operation_id": "public-control",
+						"identity_id": "public-user",
+						"method": "GET",
+						"path": "/health",
+						"expected": "allow"
+					}
+				]
+			}
+		],
+		"limits": {
+			"max_requests": 10,
+			"max_requests_per_second": 2.0,
+			"max_timeout_seconds": 5.0,
+			"max_response_size": 65536
+		}
+	}`, strings.Repeat("a", 64))
+
+	if err := schema.Validate(decodeSchemaJSON(t, "valid-authz-policy", []byte(validPolicy))); err != nil {
+		t.Fatalf("valid policy failed published schema: %v", err)
+	}
+	if _, err := execution.ParseAuthorizationPolicy([]byte(validPolicy)); err != nil {
+		t.Fatalf("valid policy failed ParseAuthorizationPolicy: %v", err)
+	}
+
+	mutations := []struct {
+		name string
+		src  string
+	}{
+		{"wrong-policy-type", strings.Replace(validPolicy, `"authorization_execution"`, `"post_json_execution"`, 1)},
+		{"wrong-schema-version", strings.Replace(validPolicy, `"schema_version": 1`, `"schema_version": 2`, 1)},
+		{"extra-root-field", strings.Replace(validPolicy, `"schema_version": 1,`, `"schema_version": 1, "extra": true,`, 1)},
+		{"none-identity-with-env-var", strings.Replace(validPolicy, `"authentication": "none"`, `"authentication": "none", "env_var": "X"`, 1)},
+		{"invalid-credential-kind", strings.Replace(validPolicy, `"bearer"`, `"cookie"`, 1)},
+		{"non-utc-expiry", strings.Replace(validPolicy, `"2026-12-03T13:00:00Z"`, `"2026-12-03T13:00:00+09:00"`, 1)},
+		{"non-get-method", strings.Replace(validPolicy, `"GET"`, `"POST"`, 1)},
+		{"invalid-expected", strings.Replace(validPolicy, `"allow"`, `"maybe"`, 1)},
+		{"max-requests-over-256", strings.Replace(validPolicy, `"max_requests": 10`, `"max_requests": 257`, 1)},
+		{"max-response-size-over-1m", strings.Replace(validPolicy, `"max_response_size": 65536`, `"max_response_size": 1048577`, 1)},
+	}
+	for _, tc := range mutations {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := schema.Validate(decodeSchemaJSON(t, tc.name, []byte(tc.src))); err == nil {
+				t.Fatalf("published policy schema unexpectedly accepted %s", tc.name)
+			}
+			if _, err := execution.ParseAuthorizationPolicy([]byte(tc.src)); err == nil {
+				t.Fatalf("ParseAuthorizationPolicy unexpectedly accepted %s", tc.name)
 			}
 		})
 	}
