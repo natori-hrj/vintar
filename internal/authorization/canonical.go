@@ -97,7 +97,12 @@ func canonicalCaseJSON(c Case) []byte {
 	writeCanonicalString(&b, c.checkType)
 
 	b.WriteString(`,"version":`)
-	b.WriteString(strconv.FormatInt(c.version, 10))
+	if c.versionIsFloat {
+		b.WriteString(strconv.FormatInt(c.version, 10))
+		b.WriteString(".0")
+	} else {
+		b.WriteString(strconv.FormatInt(c.version, 10))
+	}
 
 	b.WriteByte('}')
 	return b.Bytes()

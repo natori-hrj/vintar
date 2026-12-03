@@ -290,6 +290,72 @@ method = "GET"
 	if first.SHA256() == third.SHA256() {
 		t.Fatal("modifying case ID did not change canonical digest")
 	}
+
+	// Verify exact parity with Python json.dumps(..., ensure_ascii=True, sort_keys=True, separators=(",", ":"))
+	// for integer version = 1 vs float version = 1.0.
+	const wantV1Digest = "e082cad210dd7d3b9fe73bb5dfe7b70508d898c1cc81b3d90223e365561f42fb"
+	const wantV1FloatDigest = "dbb2806c3d31f3ca4234d6422bc18a2e0b55df70122ed9ea1b39eb652f09f990"
+	if first.SHA256() != wantV1Digest {
+		t.Fatalf("v1 digest = %s; want Python reference %s", first.SHA256(), wantV1Digest)
+	}
+	floatVersionCase, err := authorization.Parse([]byte(strings.Replace(validCaseTOML, "version = 1", "version = 1.0", 1)))
+	if err != nil {
+		t.Fatalf("Parse version = 1.0: %v", err)
+	}
+	if floatVersionCase.Version() != authorization.CaseVersion {
+		t.Fatalf("Version() = %d; want %d", floatVersionCase.Version(), authorization.CaseVersion)
+	}
+	if floatVersionCase.SHA256() != wantV1FloatDigest {
+		t.Fatalf("v1.0 digest = %s; want Python reference %s", floatVersionCase.SHA256(), wantV1FloatDigest)
+	}
+	if first.SHA256() == floatVersionCase.SHA256() {
+		t.Fatal("version = 1 and version = 1.0 must produce distinct canonical digests")
+	}
+}
+
+func TestParseUnicodeIDNHostAndDigestCompatibility(t *testing.T) {
+	const wantUnicodeDigest = "28cceefbf08c4a1fc9cbc1fc2b5e50853f050c77aee65d0e22422683d8300dfd"
+	const wantPunycodeDigest = "b667e2bf7d17d5f7634f2bd0091380741a5943ad6859a0051daf193d219698aa"
+
+	unicodeSrc := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "bücher.invalid")
+	unicodeCase, err := authorization.Parse([]byte(unicodeSrc))
+	if err != nil {
+		t.Fatalf("Parse Unicode IDN host: %v", err)
+	}
+	req := unicodeCase.Operations()[0].Request()
+	if req.Origin() != (httpurl.Origin{Scheme: "https", Host: "xn--bcher-kva.invalid", Port: 443}) {
+		t.Fatalf("Origin = %+v; want Punycode-normalized origin", req.Origin())
+	}
+	if req.URL() != "https://bücher.invalid/documents/own" {
+		t.Fatalf("URL = %q; want original Unicode spelling", req.URL())
+	}
+	if req.AllowedOrigin() != "https://bücher.invalid" {
+		t.Fatalf("AllowedOrigin = %q; want original Unicode spelling", req.AllowedOrigin())
+	}
+	if unicodeCase.SHA256() != wantUnicodeDigest {
+		t.Fatalf("Unicode IDN digest = %s; want Python reference %s", unicodeCase.SHA256(), wantUnicodeDigest)
+	}
+
+	punycodeSrc := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "xn--bcher-kva.invalid")
+	punycodeCase, err := authorization.Parse([]byte(punycodeSrc))
+	if err != nil {
+		t.Fatalf("Parse Punycode host: %v", err)
+	}
+	if punycodeCase.Operations()[0].Request().Origin() != req.Origin() {
+		t.Fatalf("Punycode and Unicode IDN origins must normalize to the same Origin")
+	}
+	if punycodeCase.SHA256() != wantPunycodeDigest {
+		t.Fatalf("Punycode digest = %s; want Python reference %s", punycodeCase.SHA256(), wantPunycodeDigest)
+	}
+	if unicodeCase.SHA256() == punycodeCase.SHA256() {
+		t.Fatal("Unicode IDN and Punycode spellings must produce distinct canonical digests")
+	}
+
+	// Mixed spelling (Unicode URL with Punycode allowed_origin) matches normalized origin.
+	mixedSrc := strings.Replace(punycodeSrc, "https://xn--bcher-kva.invalid/documents/own", "https://bücher.invalid/documents/own", 1)
+	if _, err := authorization.Parse([]byte(mixedSrc)); err != nil {
+		t.Fatalf("Parse mixed Unicode URL and Punycode allowed_origin: %v", err)
+	}
 }
 
 func TestParsePreservesPercentEncodedLiteralPathAndOriginDefaults(t *testing.T) {
@@ -453,8 +519,8 @@ func TestParseNegativeCases(t *testing.T) {
 			code:   authorization.CodeSchemaInvalid,
 		},
 		{
-			name:   "float version",
-			source: []byte(strings.Replace(validCaseTOML, "version = 1", "version = 1.0", 1)),
+			name:   "non-one float version",
+			source: []byte(strings.Replace(validCaseTOML, "version = 1", "version = 1.5", 1)),
 			code:   authorization.CodeSchemaInvalid,
 		},
 		{

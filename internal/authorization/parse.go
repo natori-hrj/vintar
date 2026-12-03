@@ -43,8 +43,21 @@ func validateRoot(root map[string]any) (Case, error) {
 		return Case{}, errSchemaInvalid()
 	}
 
-	version, ok := root["version"].(int64)
-	if !ok || version != CaseVersion {
+	var version int64
+	var versionIsFloat bool
+	switch v := root["version"].(type) {
+	case int64:
+		if v != CaseVersion {
+			return Case{}, errSchemaInvalid()
+		}
+		version = v
+	case float64:
+		if v != float64(CaseVersion) {
+			return Case{}, errSchemaInvalid()
+		}
+		version = CaseVersion
+		versionIsFloat = true
+	default:
 		return Case{}, errSchemaInvalid()
 	}
 
@@ -84,6 +97,7 @@ func validateRoot(root map[string]any) (Case, error) {
 
 	c := Case{
 		version:          version,
+		versionIsFloat:   versionIsFloat,
 		id:               id,
 		checkType:        checkType,
 		category:         category,
@@ -230,7 +244,7 @@ func parseRequest(raw any) (Request, error) {
 		return Request{}, err
 	}
 
-	allowedOrigin, err := httpurl.ParseOrigin(rawOrigin)
+	allowedOrigin, err := parseOriginNormalized(rawOrigin)
 	if err != nil {
 		return Request{}, errSchemaInvalid()
 	}
@@ -295,6 +309,28 @@ func allASCIIDigits(s string) bool {
 	return true
 }
 
+func parseOriginNormalized(rawOrigin string) (httpurl.Origin, error) {
+	scheme, rest, found := strings.Cut(rawOrigin, "://")
+	lowerScheme := strings.ToLower(scheme)
+	if !found || (lowerScheme != "http" && lowerScheme != "https") {
+		return httpurl.Origin{}, errSchemaInvalid()
+	}
+	if strings.ContainsAny(rest, "?#") {
+		return httpurl.Origin{}, errSchemaInvalid()
+	}
+	authority := rest
+	suffix := ""
+	if slash := strings.IndexByte(rest, '/'); slash >= 0 {
+		authority = rest[:slash]
+		suffix = rest[slash:]
+	}
+	asciiAuthority, ok := normalizeAuthorityASCII(authority)
+	if !ok {
+		return httpurl.Origin{}, errSchemaInvalid()
+	}
+	return httpurl.ParseOrigin(lowerScheme + "://" + asciiAuthority + suffix)
+}
+
 func validateLiteralRequestURL(rawURL string, expectedOrigin httpurl.Origin) (string, error) {
 	scheme, rest, found := strings.Cut(rawURL, "://")
 	lowerScheme := strings.ToLower(scheme)
@@ -313,7 +349,12 @@ func validateLiteralRequestURL(rawURL string, expectedOrigin httpurl.Origin) (st
 		originalPath = rest[slash:]
 	}
 
-	urlOrigin, err := httpurl.ParseOrigin(lowerScheme + "://" + authority)
+	asciiAuthority, ok := normalizeAuthorityASCII(authority)
+	if !ok {
+		return "", errSchemaInvalid()
+	}
+
+	urlOrigin, err := httpurl.ParseOrigin(lowerScheme + "://" + asciiAuthority)
 	if err != nil || urlOrigin != expectedOrigin {
 		return "", errSchemaInvalid()
 	}
@@ -336,7 +377,8 @@ func validateLiteralRequestURL(rawURL string, expectedOrigin httpurl.Origin) (st
 		return "", errRequestTargetChanged()
 	}
 
-	parsed, parsedOrigin, err := httpurl.Parse(rawURL)
+	normalizedURL := lowerScheme + "://" + asciiAuthority + originalPath
+	parsed, parsedOrigin, err := httpurl.Parse(normalizedURL)
 	if err != nil || parsedOrigin != expectedOrigin || parsed.ForceQuery || parsed.RawQuery != "" {
 		return "", errRequestTargetChanged()
 	}

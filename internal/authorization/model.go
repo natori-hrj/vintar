@@ -194,6 +194,7 @@ func (o Operation) clone() Operation {
 // Case is an immutable, validated Authorization Case v1 document.
 type Case struct {
 	version          int64
+	versionIsFloat   bool
 	id               string
 	checkType        string
 	category         Category
