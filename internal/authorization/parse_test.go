@@ -394,10 +394,42 @@ func TestParseUnicodeIDNHostAndDigestCompatibility(t *testing.T) {
 	_, err = authorization.Parse([]byte(sharpSVsSS))
 	assertCode(t, err, authorization.CodeSchemaInvalid, "faß.invalid")
 
-	// Disallowed IDNA2008 symbol host (U+2603 SNOWMAN) must be rejected even when url and allowed_origin match.
+	// Disallowed IDNA2008 symbol host (U+2603 SNOWMAN) must be rejected in both Unicode and A-label forms.
 	snowmanSrc := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "☃.invalid")
 	_, err = authorization.Parse([]byte(snowmanSrc))
 	assertCode(t, err, authorization.CodeSchemaInvalid, "☃.invalid")
+
+	snowmanPunycodeSrc := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "xn--n3h.invalid")
+	_, err = authorization.Parse([]byte(snowmanPunycodeSrc))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "xn--n3h.invalid")
+
+	// Fullwidth Latin letters must NOT be width-mapped to ASCII hosts.
+	fullwidthVsASCII := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "f.invalid"),
+		"https://f.invalid/documents/own",
+		"https://Ｆ.invalid/documents/own",
+		1,
+	)
+	_, err = authorization.Parse([]byte(fullwidthVsASCII))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "Ｆ.invalid")
+
+	fullwidthSame := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "Ｆ.invalid")
+	_, err = authorization.Parse([]byte(fullwidthSame))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "Ｆ.invalid")
+
+	// RFC 5892 CONTEXTO middle dot (U+00B7): valid between 'l' (l·l.invalid), invalid otherwise (a·b.invalid).
+	validMiddleDot := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "l·l.invalid")
+	middleDotCase, err := authorization.Parse([]byte(validMiddleDot))
+	if err != nil {
+		t.Fatalf("Parse valid Catalan middle dot host l·l.invalid: %v", err)
+	}
+	if got := middleDotCase.Operations()[0].Request().Origin(); got != (httpurl.Origin{Scheme: "https", Host: "xn--ll-0ea.invalid", Port: 443}) {
+		t.Fatalf("Origin for l·l.invalid = %+v; want xn--ll-0ea.invalid", got)
+	}
+
+	invalidMiddleDot := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "a·b.invalid")
+	_, err = authorization.Parse([]byte(invalidMiddleDot))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "a·b.invalid")
 }
 
 func TestParsePreservesPercentEncodedLiteralPathAndOriginDefaults(t *testing.T) {

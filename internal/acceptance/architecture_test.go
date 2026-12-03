@@ -195,6 +195,10 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 			if path != "internal/authorization" || dep != netModule+"/idna" {
 				t.Errorf("IDNA decoding must stay offline in authorization: %s imports %s", path, dep)
 			}
+		case dep == textModule || strings.HasPrefix(dep, textModule+"/"):
+			if path != "internal/authorization" || dep != textModule+"/unicode/norm" {
+				t.Errorf("Unicode normalization must stay offline in authorization: %s imports %s", path, dep)
+			}
 		case dep == yamlModule || strings.HasPrefix(dep, yamlModule+"/"):
 			if path != "internal/discovery" || dep != yamlModule {
 				t.Errorf("YAML decoding must stay offline in discovery: %s imports %s", path, dep)
