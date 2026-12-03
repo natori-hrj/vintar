@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/natori-hrj/vintar/internal/authorization"
+	"github.com/natori-hrj/vintar/internal/httpurl"
 )
 
 // AuthorizationPlannedOperation is one preflighted GET operation bound to its
@@ -74,6 +75,7 @@ func (AuthorizationIdentityPlan) String() string {
 // AuthorizationPreflightPlan is the complete, immutable, secret-free result of
 // binding an Authorization Case v1 to an Authorization Execution Policy v1.
 type AuthorizationPreflightPlan struct {
+	validated        bool
 	caseID           string
 	caseSHA256       string
 	environmentClass string
@@ -116,7 +118,7 @@ func (AuthorizationPreflightPlan) String() string {
 // CheckHeaders rejects duplicate header names or collisions with the run-wide
 // reserved header set (including Host and all provider-owned headers).
 func (p *AuthorizationPreflightPlan) CheckHeaders(headers map[string]string) error {
-	if p == nil {
+	if p == nil || !p.validated {
 		return authzErr(
 			AuthzCodeAuthCollision,
 			"headers cannot be validated without a preflighted authorization plan.",
@@ -142,7 +144,7 @@ func (p *AuthorizationPreflightPlan) CheckHeaders(headers map[string]string) err
 // per required identity. Unauthenticated identities do not consult lookup.
 // On error, no partial credentials are returned.
 func (p *AuthorizationPreflightPlan) ResolveCredentials(now time.Time, lookup func(string) (string, bool)) (map[string]Credential, error) {
-	if p == nil {
+	if p == nil || !p.validated {
 		return nil, authzErr(
 			AuthzCodeApprovalMismatch,
 			"credentials cannot be resolved without a preflighted authorization plan.",
@@ -275,16 +277,28 @@ func PreflightAuthorizationCase(
 	originSeenByIdentity := make(map[string]map[Origin]struct{}, len(caseIdentities))
 	opsByIdentity := make(map[string][]AuthorizationPlannedOperation, len(caseIdentities))
 	for _, op := range caseOps {
-		reqOrigin := op.Request().Origin()
-		origin := Origin{scheme: reqOrigin.Scheme, host: reqOrigin.Host, port: reqOrigin.Port}
-		if origin.host != "127.0.0.1" && origin.host != "::1" {
+		req := op.Request()
+		allowedOrigin, err := ParseLoopbackOrigin(req.AllowedOrigin())
+		if err != nil {
 			return nil, authzPolicyOriginErr()
 		}
+		_, literalOrigin, err := httpurl.Parse(req.URL())
+		if err != nil {
+			return nil, authzPolicyOriginErr()
+		}
+		urlOrigin := Origin{scheme: literalOrigin.Scheme, host: literalOrigin.Host, port: literalOrigin.Port}
+		reqOrigin := req.Origin()
+		normalizedOrigin := Origin{scheme: reqOrigin.Scheme, host: reqOrigin.Host, port: reqOrigin.Port}
+		if (urlOrigin.host != "127.0.0.1" && urlOrigin.host != "::1") ||
+			urlOrigin != allowedOrigin || normalizedOrigin != allowedOrigin {
+			return nil, authzPolicyOriginErr()
+		}
+		origin := allowedOrigin
 		tuple := opTuple{
 			operationID: op.ID(),
 			identityID:  op.IdentityID(),
-			method:      op.Request().Method(),
-			path:        op.Request().Path(),
+			method:      req.Method(),
+			path:        req.Path(),
 			expected:    op.Expected(),
 			origin:      origin,
 		}
@@ -370,6 +384,7 @@ func PreflightAuthorizationCase(
 	slices.Sort(reservedHeaders)
 
 	return &AuthorizationPreflightPlan{
+		validated:        true,
 		caseID:           c.ID(),
 		caseSHA256:       c.SHA256(),
 		environmentClass: c.EnvironmentClass(),

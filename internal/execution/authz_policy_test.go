@@ -297,6 +297,7 @@ func TestPreflightRejectsEveryMismatchWithoutReadingCredentials(t *testing.T) {
 	}
 
 	nonLoopbackCase := mustParseAuthzCase(t, strings.ReplaceAll(loopbackAuthzCaseTOML, "http://127.0.0.1:8080", "https://placeholder.invalid"))
+	unicodeLoopbackCase := mustParseAuthzCase(t, strings.ReplaceAll(loopbackAuthzCaseTOML, "http://127.0.0.1:8080", "http://127。0。0。1:8080"))
 
 	tests := []struct {
 		name string
@@ -426,6 +427,15 @@ func TestPreflightRejectsEveryMismatchWithoutReadingCredentials(t *testing.T) {
 			c:    nonLoopbackCase,
 			p: mutatePolicy(t, func(doc map[string]any) {
 				doc["approvals"].([]any)[0].(map[string]any)["case_sha256"] = nonLoopbackCase.SHA256()
+			}),
+			now:  now,
+			code: execution.AuthzCodePolicyOriginInvalid,
+		},
+		{
+			name: "non-literal unicode separator loopback case origin rejected",
+			c:    unicodeLoopbackCase,
+			p: mutatePolicy(t, func(doc map[string]any) {
+				doc["approvals"].([]any)[0].(map[string]any)["case_sha256"] = unicodeLoopbackCase.SHA256()
 			}),
 			now:  now,
 			code: execution.AuthzCodePolicyOriginInvalid,
@@ -577,11 +587,18 @@ func TestLoadAuthorizationPolicySourcePrecedenceAndFileBoundary(t *testing.T) {
 		t.Fatalf("inline-only: %v", err)
 	}
 
-	// File-only succeeds.
-	if _, err := execution.LoadAuthorizationPolicy(envOf(map[string]string{
+	// File-only succeeds on platforms supported by policyfile, and fails closed
+	// with AuthzCodePolicyUnreadable on unsupported OSes (e.g. FreeBSD).
+	policyfileSupported := runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+	_, err := execution.LoadAuthorizationPolicy(envOf(map[string]string{
 		execution.EnvAuthorizationPolicyFile: filePath,
-	})); err != nil {
-		t.Fatalf("file-only: %v", err)
+	}))
+	if policyfileSupported {
+		if err != nil {
+			t.Fatalf("file-only: %v", err)
+		}
+	} else {
+		assertAuthzCode(t, err, execution.AuthzCodePolicyUnreadable, filePath)
 	}
 
 	// Both set: valid inline wins even when file path is invalid.
@@ -593,7 +610,7 @@ func TestLoadAuthorizationPolicySourcePrecedenceAndFileBoundary(t *testing.T) {
 	}
 
 	// Both set: invalid inline does NOT fall back to valid file.
-	_, err := execution.LoadAuthorizationPolicy(envOf(map[string]string{
+	_, err = execution.LoadAuthorizationPolicy(envOf(map[string]string{
 		execution.EnvAuthorizationPolicyJSON: `{"invalid":true}`,
 		execution.EnvAuthorizationPolicyFile: filePath,
 	}))
@@ -923,5 +940,21 @@ allow_empty_body = true
 	}
 	if ops[1].OperationID() != "port-8081-control" || ops[1].Origin() != origin8081 {
 		t.Fatalf("op[1] = (%q, %+v); want (port-8081-control, 8081)", ops[1].OperationID(), ops[1].Origin())
+	}
+}
+
+func TestZeroValuePreflightPlanFailsClosed(t *testing.T) {
+	var zero execution.AuthorizationPreflightPlan
+	err := zero.CheckHeaders(map[string]string{"Host": "127.0.0.1:8080", "Authorization": "Bearer leaked"})
+	assertAuthzCode(t, err, execution.AuthzCodeAuthCollision, "leaked")
+
+	lookupCalls := 0
+	_, err = zero.ResolveCredentials(time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC), func(string) (string, bool) {
+		lookupCalls++
+		return "secret-canary", true
+	})
+	assertAuthzCode(t, err, execution.AuthzCodeApprovalMismatch, "secret-canary")
+	if lookupCalls != 0 {
+		t.Fatalf("lookupCalls = %d on zero-value plan; want 0", lookupCalls)
 	}
 }
