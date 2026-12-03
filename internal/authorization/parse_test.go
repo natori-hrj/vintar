@@ -356,6 +356,48 @@ func TestParseUnicodeIDNHostAndDigestCompatibility(t *testing.T) {
 	if _, err := authorization.Parse([]byte(mixedSrc)); err != nil {
 		t.Fatalf("Parse mixed Unicode URL and Punycode allowed_origin: %v", err)
 	}
+
+	// Unicode label separators (U+3002, U+FF0E, U+FF61) normalize to the same origin as ASCII ".".
+	for _, sep := range []string{"。", "．", "｡"} {
+		sepURL := "https://例え" + sep + "テスト/documents/own"
+		base := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "例え.テスト")
+		sepSrc := strings.Replace(base, "https://例え.テスト/documents/own", sepURL, 1)
+		sepCase, err := authorization.Parse([]byte(sepSrc))
+		if err != nil {
+			t.Fatalf("Parse Unicode label separator %q: %v", sep, err)
+		}
+		if got := sepCase.Operations()[0].Request().Origin(); got != (httpurl.Origin{Scheme: "https", Host: "xn--r8jz45g.xn--zckzah", Port: 443}) {
+			t.Fatalf("Origin for separator %q = %+v; want xn--r8jz45g.xn--zckzah", sep, got)
+		}
+		if got := sepCase.Operations()[0].Request().URL(); got != sepURL {
+			t.Fatalf("URL for separator %q = %q; want original spelling %q", sep, got, sepURL)
+		}
+	}
+
+	// Dotted capital İ (U+0130) must NOT match ASCII i under IDNA2008.
+	dottedVsASCII := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "iü.invalid"),
+		"https://iü.invalid/documents/own",
+		"https://İü.invalid/documents/own",
+		1,
+	)
+	_, err = authorization.Parse([]byte(dottedVsASCII))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "İü.invalid")
+
+	// Nontransitional IDNA2008: faß.invalid must NOT match fass.invalid.
+	sharpSVsSS := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "fass.invalid"),
+		"https://fass.invalid/documents/own",
+		"https://faß.invalid/documents/own",
+		1,
+	)
+	_, err = authorization.Parse([]byte(sharpSVsSS))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "faß.invalid")
+
+	// Disallowed IDNA2008 symbol host (U+2603 SNOWMAN) must be rejected even when url and allowed_origin match.
+	snowmanSrc := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "☃.invalid")
+	_, err = authorization.Parse([]byte(snowmanSrc))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "☃.invalid")
 }
 
 func TestParsePreservesPercentEncodedLiteralPathAndOriginDefaults(t *testing.T) {

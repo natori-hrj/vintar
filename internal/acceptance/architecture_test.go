@@ -16,6 +16,8 @@ const tomlModule = "github.com/pelletier/go-toml/v2"
 const httpTransportPackage = "internal/execution/internal/httpio"
 const policyReaderPackage = "internal/execution/internal/policyfile"
 const sysModule = "golang.org/x/sys"
+const netModule = "golang.org/x/net"
+const textModule = "golang.org/x/text"
 const yamlModule = "go.yaml.in/yaml/v3"
 
 type listedPackage struct {
@@ -71,7 +73,7 @@ func checkProductPackage(t *testing.T, pkg listedPackage) {
 	case pkg.Standard:
 		// unsafe/syscall may occur inside the Go standard library (e.g. os).
 		// Direct imports by project code are rejected below.
-	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule || pkg.Module.Path == sysModule):
+	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule || pkg.Module.Path == sysModule || pkg.Module.Path == textModule || (pkg.Module.Path == netModule && path == netModule+"/idna")):
 		for _, dep := range pkg.Imports {
 			if dep == "net" && path == sysModule+"/windows" {
 				// golang.org/x/sys/windows references net.IP in SocketAddress.IP.
@@ -188,6 +190,10 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 		case dep == sysModule || strings.HasPrefix(dep, sysModule+"/"):
 			if path != "internal/localfs" || (dep != sysModule+"/unix" && dep != sysModule+"/windows") {
 				t.Errorf("OS syscall wrapper must stay in localfs: %s imports %s", path, dep)
+			}
+		case dep == netModule || strings.HasPrefix(dep, netModule+"/"):
+			if path != "internal/authorization" || dep != netModule+"/idna" {
+				t.Errorf("IDNA decoding must stay offline in authorization: %s imports %s", path, dep)
 			}
 		case dep == yamlModule || strings.HasPrefix(dep, yamlModule+"/"):
 			if path != "internal/discovery" || dep != yamlModule {
