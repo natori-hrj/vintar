@@ -430,6 +430,94 @@ func TestParseUnicodeIDNHostAndDigestCompatibility(t *testing.T) {
 	invalidMiddleDot := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "a·b.invalid")
 	_, err = authorization.Parse([]byte(invalidMiddleDot))
 	assertCode(t, err, authorization.CodeSchemaInvalid, "a·b.invalid")
+
+	// Cherokee ACE decode followed by lowercase must be rejected.
+	cherokeeACE := strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "xn--78d4z.invalid")
+	_, err = authorization.Parse([]byte(cherokeeACE))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "xn--78d4z.invalid")
+
+	// Greek final sigma: AΣ.0invalid matches aς.0invalid, not aσ.0invalid; AΣ.invalid matches aσ.invalid, not aς.invalid.
+	finalSigmaMatch := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "aς.0invalid"),
+		"https://aς.0invalid/documents/own",
+		"https://AΣ.0invalid/documents/own",
+		1,
+	)
+	if _, err := authorization.Parse([]byte(finalSigmaMatch)); err != nil {
+		t.Fatalf("Parse AΣ.0invalid vs aς.0invalid: %v", err)
+	}
+	finalSigmaMismatch := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "aσ.0invalid"),
+		"https://aσ.0invalid/documents/own",
+		"https://AΣ.0invalid/documents/own",
+		1,
+	)
+	_, err = authorization.Parse([]byte(finalSigmaMismatch))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "AΣ.0invalid")
+
+	ordinarySigmaMatch := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "aσ.invalid"),
+		"https://aσ.invalid/documents/own",
+		"https://AΣ.invalid/documents/own",
+		1,
+	)
+	if _, err := authorization.Parse([]byte(ordinarySigmaMatch)); err != nil {
+		t.Fatalf("Parse AΣ.invalid vs aσ.invalid: %v", err)
+	}
+
+	// Trailing dot on IDN: 例え。テスト。 matches xn--r8jz45g.xn--zckzah., and differs from 例え.テスト.
+	trailingDotMatch := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "xn--r8jz45g.xn--zckzah."),
+		"https://xn--r8jz45g.xn--zckzah./documents/own",
+		"https://例え。テスト。/documents/own",
+		1,
+	)
+	trailingCase, err := authorization.Parse([]byte(trailingDotMatch))
+	if err != nil {
+		t.Fatalf("Parse 例え。テスト。 vs xn--r8jz45g.xn--zckzah.: %v", err)
+	}
+	if got := trailingCase.Operations()[0].Request().Origin(); got != (httpurl.Origin{Scheme: "https", Host: "xn--r8jz45g.xn--zckzah.", Port: 443}) {
+		t.Fatalf("Origin for trailing dot IDN = %+v; want xn--r8jz45g.xn--zckzah.", got)
+	}
+	trailingDotMismatch := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "例え.テスト"),
+		"https://例え.テスト/documents/own",
+		"https://例え.テスト./documents/own",
+		1,
+	)
+	_, err = authorization.Parse([]byte(trailingDotMismatch))
+	assertCode(t, err, authorization.CodeSchemaInvalid, "例え.テスト.")
+
+	// Kelvin sign (U+212A) lowercases to 'k'.
+	kelvinMatch := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "k.invalid"),
+		"https://k.invalid/documents/own",
+		"https://K.invalid/documents/own",
+		1,
+	)
+	if _, err := authorization.Parse([]byte(kelvinMatch)); err != nil {
+		t.Fatalf("Parse K.invalid vs k.invalid: %v", err)
+	}
+
+	// Stream-safe NFC must not reject valid long combining mark sequences.
+	longCombining1 := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "xn--1ca20iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.invalid"),
+		"https://xn--1ca20iaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.invalid/documents/own",
+		"https://á́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́.invalid/documents/own",
+		1,
+	)
+	if _, err := authorization.Parse([]byte(longCombining1)); err != nil {
+		t.Fatalf("Parse long combining mark host: %v", err)
+	}
+	longCombining2 := strings.Replace(
+		strings.ReplaceAll(validCaseTOML, "placeholder.invalid", "xn--aa-8tbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa154e.invalid"),
+		"https://xn--aa-8tbaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa154e.invalid/documents/own",
+		"https://aΣ́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́́a.invalid/documents/own",
+		1,
+	)
+	if _, err := authorization.Parse([]byte(longCombining2)); err != nil {
+		t.Fatalf("Parse long sigma combining mark host: %v", err)
+	}
 }
 
 func TestParsePreservesPercentEncodedLiteralPathAndOriginDefaults(t *testing.T) {
