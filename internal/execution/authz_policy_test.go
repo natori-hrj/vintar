@@ -589,11 +589,10 @@ func TestLoadAuthorizationPolicySourcePrecedenceAndFileBoundary(t *testing.T) {
 
 	// File-only succeeds on platforms supported by policyfile, and fails closed
 	// with AuthzCodePolicyUnreadable on unsupported OSes (e.g. FreeBSD).
-	policyfileSupported := runtime.GOOS == "linux" || runtime.GOOS == "darwin" || runtime.GOOS == "windows"
 	_, err := execution.LoadAuthorizationPolicy(envOf(map[string]string{
 		execution.EnvAuthorizationPolicyFile: filePath,
 	}))
-	if policyfileSupported {
+	if authzPolicyFileSupported {
 		if err != nil {
 			t.Fatalf("file-only: %v", err)
 		}
