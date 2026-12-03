@@ -16,6 +16,8 @@ const tomlModule = "github.com/pelletier/go-toml/v2"
 const httpTransportPackage = "internal/execution/internal/httpio"
 const policyReaderPackage = "internal/execution/internal/policyfile"
 const sysModule = "golang.org/x/sys"
+const netModule = "golang.org/x/net"
+const textModule = "golang.org/x/text"
 const yamlModule = "go.yaml.in/yaml/v3"
 
 type listedPackage struct {
@@ -71,7 +73,7 @@ func checkProductPackage(t *testing.T, pkg listedPackage) {
 	case pkg.Standard:
 		// unsafe/syscall may occur inside the Go standard library (e.g. os).
 		// Direct imports by project code are rejected below.
-	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule || pkg.Module.Path == sysModule):
+	case pkg.Module != nil && (pkg.Module.Path == tomlModule || pkg.Module.Path == yamlModule || pkg.Module.Path == sysModule || pkg.Module.Path == textModule || (pkg.Module.Path == netModule && path == netModule+"/idna")):
 		for _, dep := range pkg.Imports {
 			if dep == "net" && path == sysModule+"/windows" {
 				// golang.org/x/sys/windows references net.IP in SocketAddress.IP.
@@ -92,20 +94,22 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 	t.Helper()
 	// Edges allowed by the foundation layering, not edges that are required.
 	allowed := map[string][]string{
-		"cmd/vintar":           {"internal/cli"},
-		"internal/cli":         {"internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
-		"internal/casefile":    {"internal/httpurl", "internal/localfs", "internal/strictjson"},
-		"internal/decision":    nil,
-		"internal/discovery":   {"internal/httpurl", "internal/sqliprofile", "internal/strictjson"},
-		"internal/execution":   {httpTransportPackage, policyReaderPackage, "internal/httpurl", "internal/strictjson"},
-		httpTransportPackage:   {"internal/httpurl"},
-		"internal/httpurl":     nil,
-		policyReaderPackage:    nil,
-		"internal/report":      {"internal/decision", "internal/strictjson"},
-		"internal/sqliprofile": {"internal/decision"},
-		"internal/strictjson":  nil,
-		"internal/localfs":     nil,
-		"internal/acceptance":  nil, // Test-only; no product package may import it.
+		"cmd/vintar":                    {"internal/cli"},
+		"internal/authorization":        {"internal/httpurl"},
+		"internal/authorization/caseio": {"internal/authorization", "internal/localfs"},
+		"internal/cli":                  {"internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
+		"internal/casefile":             {"internal/httpurl", "internal/localfs", "internal/strictjson"},
+		"internal/decision":             nil,
+		"internal/discovery":            {"internal/httpurl", "internal/sqliprofile", "internal/strictjson"},
+		"internal/execution":            {httpTransportPackage, policyReaderPackage, "internal/httpurl", "internal/strictjson"},
+		httpTransportPackage:            {"internal/httpurl"},
+		"internal/httpurl":              nil,
+		policyReaderPackage:             nil,
+		"internal/report":               {"internal/decision", "internal/strictjson"},
+		"internal/sqliprofile":          {"internal/decision"},
+		"internal/strictjson":           nil,
+		"internal/localfs":              nil,
+		"internal/acceptance":           nil, // Test-only; no product package may import it.
 	}
 	edges, ok := allowed[path]
 	if !ok {
@@ -135,6 +139,28 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 			}
 		}
 	}
+	if path == "internal/authorization" {
+		for _, dep := range imports {
+			switch dep {
+			case "os", "os/exec", "io/fs", "io/ioutil", "path/filepath", "net", "net/http", "crypto/tls", "syscall":
+				t.Errorf("pure offline authorization package imports I/O, OS, or network package: %s imports %s", path, dep)
+			}
+		}
+		for _, dep := range deps {
+			switch dep {
+			case "os/exec", "net", "net/http", "crypto/tls", "net/rpc", "net/smtp":
+				t.Errorf("pure offline authorization package transitively depends on exec or network transport: %s depends on %s", path, dep)
+			}
+		}
+	}
+	if path == "internal/authorization/caseio" {
+		for _, dep := range deps {
+			switch dep {
+			case "net/http", "crypto/tls", "net/rpc", "net/smtp":
+				t.Errorf("offline authorization loader transitively depends on network transport: %s depends on %s", path, dep)
+			}
+		}
+	}
 	if path == "internal/discovery" {
 		for _, dep := range deps {
 			switch dep {
@@ -145,7 +171,7 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 	}
 	for _, dep := range imports {
 		switch {
-		case dep == "os" && (path == "internal/decision" || path == "internal/report" || path == "internal/discovery" || path == "internal/sqliprofile"):
+		case dep == "os" && (path == "internal/authorization" || path == "internal/decision" || path == "internal/report" || path == "internal/discovery" || path == "internal/sqliprofile"):
 			t.Errorf("pure offline package imports files or environment: %s imports %s", path, dep)
 		case dep == "syscall" && (path == policyReaderPackage || path == "internal/localfs"):
 			// Local file readers use platform open flags and handle metadata.
@@ -158,12 +184,20 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 		case strings.HasPrefix(dep, "net/http/") || dep == "net/rpc" || dep == "net/smtp":
 			t.Errorf("unapproved network dependency: %s imports %s", path, dep)
 		case dep == tomlModule || strings.HasPrefix(dep, tomlModule+"/"):
-			if (path != "internal/casefile" && path != "internal/cli" && path != "internal/discovery") || dep != tomlModule {
+			if (path != "internal/authorization" && path != "internal/casefile" && path != "internal/cli" && path != "internal/discovery") || dep != tomlModule {
 				t.Errorf("TOML decoding must stay with case and offline inputs: %s imports %s", path, dep)
 			}
 		case dep == sysModule || strings.HasPrefix(dep, sysModule+"/"):
 			if path != "internal/localfs" || (dep != sysModule+"/unix" && dep != sysModule+"/windows") {
 				t.Errorf("OS syscall wrapper must stay in localfs: %s imports %s", path, dep)
+			}
+		case dep == netModule || strings.HasPrefix(dep, netModule+"/"):
+			if path != "internal/authorization" || dep != netModule+"/idna" {
+				t.Errorf("IDNA decoding must stay offline in authorization: %s imports %s", path, dep)
+			}
+		case dep == textModule || strings.HasPrefix(dep, textModule+"/"):
+			if path != "internal/authorization" || dep != textModule+"/unicode/norm" {
+				t.Errorf("Unicode normalization must stay offline in authorization: %s imports %s", path, dep)
 			}
 		case dep == yamlModule || strings.HasPrefix(dep, yamlModule+"/"):
 			if path != "internal/discovery" || dep != yamlModule {
