@@ -37,6 +37,7 @@ func commands() []command {
 		{"verify", "Evaluate saved observations offline.", "", runVerify},
 		{"materialize-case", "Materialize one reviewed inert case offline.", "", runMaterializeCase},
 		{"sqli", "Generate or run reviewed SQL injection regression cases.", "generate|verify", runSQLI},
+		{"authz", "Run reviewed authorization regression cases.", "verify", runAuthz},
 		{"http", "Inspect one HTTP response.", "send", runHTTP},
 		{"completion", "Write a shell completion script to stdout.", "SHELL", runCompletion},
 	}

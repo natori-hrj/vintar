@@ -175,6 +175,77 @@ indefinite retention:
     retention-days: 14
 ```
 
+## Running authorization regression verification in CI
+
+Run `vintar authz verify` only against an isolated loopback service (such as an
+ephemeral container or local test server bound to `127.0.0.1` or `[::1]`).
+Authorization regression uses a separate policy (`authorization_execution`),
+a separate report artifact (`schemas/authorization-report-v1.schema.json`), and
+an independent CI job from SQLi verification.
+
+### Security boundary for credential-bearing jobs
+
+- **Protected environment only**: run credential-bearing authorization jobs only
+  in a protected CI environment with reviewer approval or branch restrictions
+  (for example post-merge on protected branches).
+- **Never expose credentials to forks or untrusted PRs**: do not trigger
+  credential-bearing jobs on `pull_request_target` or expose test credentials to
+  untrusted pull requests.
+- **Keep trusted policy outside untrusted checkouts**: supply
+  `VINTAR_AUTHORIZATION_POLICY_JSON` (takes precedence) or
+  `VINTAR_AUTHORIZATION_POLICY_FILE` from protected CI configuration, and inject
+  only synthetic test credentials via CI secrets.
+
+### Exit codes and report artifact retention
+
+`vintar authz verify` writes one JSON report conforming to
+`schemas/authorization-report-v1.schema.json` to stdout (with no response
+bodies, headers, URLs, digests, or credentials) and exits with:
+
+- `0`: all planned cases executed and every operation conformed (`status: "pass"`).
+- `1`: at least one operation recorded a `violation` (`status: "fail"`); `fail`
+  takes precedence over `inconclusive` and `not_run`.
+- `2`: preflight, usage, input, policy, credential, or operational error before
+  producing a report (stdout is empty; redacted diagnostic on stderr).
+- `3`: no violations (`fail == 0`), and at least one case was `inconclusive`
+  (including failed positive controls, HTML/media-type mismatches, parse/read
+  failures, or 3xx/429/5xx responses) or `not_run`.
+- `130`: interrupted by signal.
+
+```yaml
+- name: Run authorization regression verification against isolated loopback target
+  id: authz_verify
+  env:
+    VINTAR_TARGET_ORIGIN: http://127.0.0.1:18080
+    VINTAR_AUTHORIZATION_POLICY_FILE: /protected/authz-policy.json
+    VINTAR_TEST_TOKEN_TENANT_A: ${{ secrets.VINTAR_SYNTH_TOKEN_TENANT_A }}
+    VINTAR_TEST_TOKEN_TENANT_B: ${{ secrets.VINTAR_SYNTH_TOKEN_TENANT_B }}
+  run: |
+    rm -f authz-report.json authz-report.tmp.json
+    set +e
+    vintar authz verify \
+      --cases authz-cases \
+      --authorized > authz-report.tmp.json
+    status=$?
+    set -e
+    if [ "$status" -eq 0 ] || [ "$status" -eq 1 ] || [ "$status" -eq 3 ]; then
+      mv authz-report.tmp.json authz-report.json
+      echo "report_saved=true" >> "$GITHUB_OUTPUT"
+    else
+      rm -f authz-report.tmp.json
+    fi
+    exit "$status"
+
+- name: Upload authorization report
+  if: always() && steps.authz_verify.outputs.report_saved == 'true'
+  uses: actions/upload-artifact@<pinned-commit-sha>
+  with:
+    name: vintar-authz-report
+    path: authz-report.json
+    if-no-files-found: error
+    retention-days: 14
+```
+
 ## Release boundary
 
 Starting with v0.7.3, a final tagged release runs the full CI gate and then

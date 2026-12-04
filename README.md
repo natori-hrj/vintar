@@ -224,6 +224,30 @@ files. The command applies aggregate request, rate, timeout, timing-deadline,
 and response-size limits, and writes a batch v1 JSON report. It rejects
 non-loopback targets. Run `vintar sqli verify --help` for the adjustable limits.
 
+## Execute reviewed authorization cases against loopback
+
+`authz verify` executes reviewed Authorization Case v1 GET matrices against an
+explicitly authorized service on an exact IPv4 or IPv6 loopback origin using
+isolated per-identity HTTP clients, cookie jars, and transports.
+
+```sh
+export VINTAR_TARGET_ORIGIN=http://127.0.0.1:8080
+export VINTAR_AUTHORIZATION_POLICY_FILE=authz-policy.json
+vintar authz verify --cases authz-cases --authorized
+```
+
+`VINTAR_AUTHORIZATION_POLICY_JSON` takes precedence over
+`VINTAR_AUTHORIZATION_POLICY_FILE` when both are set. Every case and operation
+is validated against the trusted policy before any credential is resolved or any
+request is sent. On completion, stdout receives one Authorization Report v1 JSON
+document (`schemas/authorization-report-v1.schema.json`) containing only
+aliases, verdicts, closed reason codes, bounded assertion IDs, and counts—never
+response bodies, headers, URLs, digests, or credentials. Exit codes match
+`sqli verify` (`0` pass, `1` violation, `2` preflight/usage/policy/operational
+error with empty stdout, `3` inconclusive/not run, `130` interrupted). See the
+[authorization regression contract](docs/authorization-regression.md) and
+[Go CI guide](docs/ci-integration.md).
+
 ## Materialize a reviewed case offline
 
 `materialize-case` consumes the current spec, draft bundle, answers, and

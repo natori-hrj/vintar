@@ -148,6 +148,17 @@ func NewAuthorizationExecution(
 		opt = opts[0]
 	}
 
+	return newAuthorizationExecutionWithPlan(plan, nil, nil, now, lookup, opt)
+}
+
+func newAuthorizationExecutionWithPlan(
+	plan *AuthorizationPreflightPlan,
+	sharedGovernor *Governor,
+	preResolved map[string]Credential,
+	now time.Time,
+	lookup func(string) (string, bool),
+	opt AuthorizationClientOptions,
+) (*AuthorizationExecution, error) {
 	defaultHeaders := make(map[string]string, len(opt.DefaultHeaders))
 	if len(opt.DefaultHeaders) > 0 {
 		if err := plan.CheckHeaders(opt.DefaultHeaders); err != nil {
@@ -175,31 +186,40 @@ func NewAuthorizationExecution(
 
 	limits := plan.Limits()
 	timeout := time.Duration(limits.MaxTimeoutSeconds * float64(time.Second))
-	deadline := plan.PlannedDuration()
-	if opt.Deadline > 0 && opt.Deadline < deadline {
-		deadline = opt.Deadline
-	}
-	maxDeadline := max(plan.PlannedDuration(), 120*time.Second)
-	governor, err := newGovernorWithMaxDeadline(PolicyLimits{
-		MaxRequests:     limits.MaxRequests,
-		Rate:            limits.MaxRequestsPerSecond,
-		Timeout:         timeout,
-		MaxResponseSize: limits.MaxResponseSize,
-		Deadline:        deadline,
-	}, maxDeadline)
-	if err != nil {
-		return nil, authzErr(
-			AuthzCodeAuthConfigInvalid,
-			"authorization execution limits are outside the supported governor envelope.",
-			"supply valid authorization policy limits and deadline.",
-		)
+	governor := sharedGovernor
+	if governor == nil {
+		deadline := plan.PlannedDuration()
+		if opt.Deadline > 0 && opt.Deadline < deadline {
+			deadline = opt.Deadline
+		}
+		maxDeadline := max(plan.PlannedDuration(), 120*time.Second)
+		var err error
+		governor, err = newGovernorWithMaxDeadline(PolicyLimits{
+			MaxRequests:     limits.MaxRequests,
+			Rate:            limits.MaxRequestsPerSecond,
+			Timeout:         timeout,
+			MaxResponseSize: limits.MaxResponseSize,
+			Deadline:        deadline,
+		}, maxDeadline)
+		if err != nil {
+			return nil, authzErr(
+				AuthzCodeAuthConfigInvalid,
+				"authorization execution limits are outside the supported governor envelope.",
+				"supply valid authorization policy limits and deadline.",
+			)
+		}
 	}
 
 	// Resolve credentials only after preflight, default headers, and governor
-	// configuration are all validated.
-	creds, err := plan.ResolveCredentials(now, lookup)
-	if err != nil {
-		return nil, err
+	// configuration are all validated. Reuse pre-resolved credentials when
+	// executing a preflighted batch so each identity is resolved once.
+	creds := preResolved
+	if creds == nil {
+		var err error
+		creds, err = plan.ResolveCredentials(now, lookup)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	reservedList := plan.ReservedHeaders()

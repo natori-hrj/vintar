@@ -126,6 +126,71 @@ func TestLoadFileAcceptsRegularFileAndRejectsUnsafeInputs(t *testing.T) {
 	}
 }
 
+func TestLoadBatch(t *testing.T) {
+	dir := t.TempDir()
+	casesDir := filepath.Join(dir, "cases")
+	if err := os.Mkdir(casesDir, 0750); err != nil {
+		t.Fatalf("mkdir cases: %v", err)
+	}
+	caseA := strings.Replace(sampleCase, `id = "tenant-document-read"`, `id = "case-b"`, 1)
+	caseB := strings.Replace(sampleCase, `id = "tenant-document-read"`, `id = "case-a"`, 1)
+	if err := os.WriteFile(filepath.Join(casesDir, "01-first.toml"), []byte(caseA), 0600); err != nil {
+		t.Fatalf("write 01-first: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(casesDir, "02-second.toml"), []byte(caseB), 0600); err != nil {
+		t.Fatalf("write 02-second: %v", err)
+	}
+	// Non-.toml files in the directory are ignored.
+	if err := os.WriteFile(filepath.Join(casesDir, "README.txt"), []byte("ignore me"), 0600); err != nil {
+		t.Fatalf("write README: %v", err)
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatalf("OpenRoot: %v", err)
+	}
+	defer root.Close()
+
+	// Directory load preserves filename order.
+	loaded, err := caseio.LoadBatch(t.Context(), root, "cases")
+	if err != nil {
+		t.Fatalf("LoadBatch dir: %v", err)
+	}
+	if len(loaded) != 2 || loaded[0].ID() != "case-b" || loaded[1].ID() != "case-a" {
+		t.Fatalf("loaded order = %v; want [case-b, case-a]", []string{loaded[0].ID(), loaded[1].ID()})
+	}
+
+	// Single file load.
+	single, err := caseio.LoadBatch(t.Context(), root, "cases/02-second.toml")
+	if err != nil || len(single) != 1 || single[0].ID() != "case-a" {
+		t.Fatalf("LoadBatch single: len=%d err=%v", len(single), err)
+	}
+
+	// Duplicate case ID rejected.
+	dupDir := filepath.Join(dir, "dup")
+	if err := os.Mkdir(dupDir, 0750); err != nil {
+		t.Fatalf("mkdir dup: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dupDir, "a.toml"), []byte(sampleCase), 0600); err != nil {
+		t.Fatalf("write dup a: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dupDir, "b.toml"), []byte(sampleCase), 0600); err != nil {
+		t.Fatalf("write dup b: %v", err)
+	}
+	if _, err := caseio.LoadBatch(t.Context(), root, "dup"); err == nil {
+		t.Fatal("LoadBatch accepted duplicate case IDs")
+	}
+
+	// Empty directory rejected.
+	emptyDir := filepath.Join(dir, "empty")
+	if err := os.Mkdir(emptyDir, 0750); err != nil {
+		t.Fatalf("mkdir empty: %v", err)
+	}
+	if _, err := caseio.LoadBatch(t.Context(), root, "empty"); err == nil {
+		t.Fatal("LoadBatch accepted empty directory")
+	}
+}
+
 func checkClosedError(t *testing.T, err error, want authorization.ValidationCode, canary string) {
 	t.Helper()
 	if err == nil {

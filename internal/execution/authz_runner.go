@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"math"
 	"slices"
 	"time"
 
@@ -33,14 +34,165 @@ func RunAuthorizationCase(
 	}
 	defer exec.Close()
 
-	return runWithAuthorizationExecution(ctx, c, exec)
+	res, _, err := runWithAuthorizationExecution(ctx, c, exec)
+	return res, err
+}
+
+// RunAuthorizationBatch validates and executes a sequence of reviewed
+// Authorization Case v1 documents under one shared Governor (sharing request
+// budget, inter-request pacing, and batch deadline across case boundaries)
+// while verifying that credential expiry covers the conservative duration of
+// the entire batch plus the authentication safety margin before sending any
+// request.
+func RunAuthorizationBatch(
+	ctx context.Context,
+	cases []authorization.Case,
+	p *AuthorizationPolicy,
+	now time.Time,
+	lookup func(string) (string, bool),
+	opts ...AuthorizationClientOptions,
+) ([]authorization.RunResult, error) {
+	if ctx == nil {
+		return nil, errors.New("authorization run context is required")
+	}
+	if len(cases) == 0 || p == nil {
+		return nil, authzErr(
+			AuthzCodeAuthConfigInvalid,
+			"at least one authorization case and a trusted authorization policy are required.",
+			"supply reviewed authorization cases and a valid authorization policy.",
+		)
+	}
+	var opt AuthorizationClientOptions
+	if len(opts) > 1 {
+		return nil, authzErr(
+			AuthzCodeAuthConfigInvalid,
+			"multiple authorization client option structs were supplied.",
+			"supply at most one AuthorizationClientOptions value.",
+		)
+	}
+	if len(opts) == 1 {
+		opt = opts[0]
+	}
+	if opt.Deadline < 0 {
+		return nil, authzErr(
+			AuthzCodeAuthConfigInvalid,
+			"authorization execution deadline cannot be negative.",
+			"supply a positive deadline within the policy envelope or leave it unset.",
+		)
+	}
+
+	plans := make([]*AuthorizationPreflightPlan, len(cases))
+	totalOps := 0
+	for n, c := range cases {
+		plan, err := PreflightAuthorizationCase(c, p, now)
+		if err != nil {
+			return nil, err
+		}
+		plans[n] = plan
+		totalOps += len(c.Operations())
+	}
+
+	limits := p.Limits()
+	if totalOps > limits.MaxRequests {
+		return nil, authzErr(
+			AuthzCodeRequestBudgetInsufficient,
+			"the shared request budget cannot cover the selected authorization batch.",
+			"increase the trusted limit or reduce the selected cases before execution.",
+		)
+	}
+
+	// Conservative full-batch duration: every operation across all cases taking
+	// max_timeout_seconds plus inter-request pacing gaps at max_requests_per_second.
+	plannedSeconds := float64(totalOps)*limits.MaxTimeoutSeconds + float64(totalOps-1)/limits.MaxRequestsPerSecond
+	batchDuration := time.Duration(math.Ceil(plannedSeconds * float64(time.Second)))
+
+	for _, pi := range p.byID {
+		if pi.authentication == authorization.AuthRequired && pi.source != nil && pi.source.expiry != nil {
+			if now.IsZero() || !pi.source.expiry.After(now.Add(batchDuration+credentialExpiryMargin)) {
+				return nil, authzErr(
+					AuthzCodeAuthMaterialExpired,
+					"credential expiry does not cover the conservative full-batch duration plus the authentication safety margin.",
+					"refresh the short-lived credential and update expires_at before retrying.",
+				)
+			}
+		}
+	}
+
+	timeout := time.Duration(limits.MaxTimeoutSeconds * float64(time.Second))
+	deadline := batchDuration
+	if opt.Deadline > 0 && opt.Deadline < deadline {
+		deadline = opt.Deadline
+	}
+	maxDeadline := max(batchDuration, 120*time.Second)
+	sharedGovernor, err := newGovernorWithMaxDeadline(PolicyLimits{
+		MaxRequests:     limits.MaxRequests,
+		Rate:            limits.MaxRequestsPerSecond,
+		Timeout:         timeout,
+		MaxResponseSize: limits.MaxResponseSize,
+		Deadline:        deadline,
+	}, maxDeadline)
+	if err != nil {
+		return nil, authzErr(
+			AuthzCodeAuthConfigInvalid,
+			"authorization execution limits are outside the supported governor envelope.",
+			"supply valid authorization policy limits and deadline.",
+		)
+	}
+
+	// Validate client default headers against every case's reserved set before
+	// resolving any credential.
+	if len(opt.DefaultHeaders) > 0 {
+		for _, plan := range plans {
+			if err := plan.CheckHeaders(opt.DefaultHeaders); err != nil {
+				return nil, err
+			}
+		}
+		for name, value := range opt.DefaultHeaders {
+			if !httpio.ValidHeader(name, value) {
+				return nil, authzErr(
+					AuthzCodeAuthConfigInvalid,
+					"a client default header has an invalid HTTP header name or value.",
+					"supply only syntactically valid HTTP header names and values.",
+				)
+			}
+		}
+	}
+
+	// Resolve credentials once across the batch (all cases share the policy's
+	// identity roster) before sending the first request, and pass them to each
+	// case execution without re-invoking lookup.
+	creds, err := plans[0].ResolveCredentials(now, lookup)
+	if err != nil {
+		return nil, err
+	}
+
+	results := make([]authorization.RunResult, 0, len(cases))
+	for n, c := range cases {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		exec, err := newAuthorizationExecutionWithPlan(plans[n], sharedGovernor, creds, now, lookup, opt)
+		if err != nil {
+			return nil, err
+		}
+		res, fatalStop, runErr := runWithAuthorizationExecution(ctx, c, exec)
+		exec.Close()
+		if runErr != nil {
+			return nil, runErr
+		}
+		results = append(results, res)
+		if fatalStop != "" {
+			break
+		}
+	}
+	return results, nil
 }
 
 func runWithAuthorizationExecution(
 	ctx context.Context,
 	c authorization.Case,
 	exec *AuthorizationExecution,
-) (authorization.RunResult, error) {
+) (authorization.RunResult, authorization.Reason, error) {
 	ops := orderedAuthzOperations(c)
 	results := make([]authorization.OperationResult, 0, len(ops))
 	failedControls := make(map[string]bool)
@@ -50,7 +202,7 @@ func runWithAuthorizationExecution(
 		if stopReason != "" {
 			res, err := authorization.NewOperationResult(op, stopReason)
 			if err != nil {
-				return authorization.RunResult{}, err
+				return authorization.RunResult{}, "", err
 			}
 			results = append(results, res)
 			continue
@@ -58,7 +210,7 @@ func runWithAuthorizationExecution(
 		if op.Expected() == authorization.ExpectDeny && failedControls[op.IdentityID()] {
 			res, err := authorization.NewOperationResult(op, authorization.ReasonPositiveControlFailed)
 			if err != nil {
-				return authorization.RunResult{}, err
+				return authorization.RunResult{}, "", err
 			}
 			results = append(results, res)
 			continue
@@ -66,13 +218,13 @@ func runWithAuthorizationExecution(
 
 		reason, fatalStop, err := executeAuthzOperation(ctx, exec, op)
 		if err != nil {
-			return authorization.RunResult{}, err
+			return authorization.RunResult{}, "", err
 		}
 		if fatalStop != "" {
 			stopReason = fatalStop
 			res, err := authorization.NewOperationResult(op, stopReason)
 			if err != nil {
-				return authorization.RunResult{}, err
+				return authorization.RunResult{}, "", err
 			}
 			results = append(results, res)
 			continue
@@ -87,12 +239,12 @@ func runWithAuthorizationExecution(
 
 		res, err := authorization.NewOperationResult(op, reason)
 		if err != nil {
-			return authorization.RunResult{}, err
+			return authorization.RunResult{}, "", err
 		}
 		results = append(results, res)
 	}
 
-	return authorization.NewRunResult(c.ID(), results, exec.RequestsUsed()), nil
+	return authorization.NewRunResult(c.ID(), results, exec.RequestsUsed()), stopReason, nil
 }
 
 func orderedAuthzOperations(c authorization.Case) []authorization.Operation {

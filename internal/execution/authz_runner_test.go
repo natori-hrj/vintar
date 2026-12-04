@@ -528,3 +528,84 @@ func TestRunAuthorizationCaseDeadlinePropagation(t *testing.T) {
 		}
 	}
 }
+
+func TestRunAuthorizationBatchValidatesDefaultHeadersBeforeCredentialLookup(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c, p := buildRunnerCaseAndPolicy(t, srv.URL, 4096, 5.0)
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+	}{
+		{"invalid header syntax", map[string]string{"Bad Header": "value"}},
+		{"reserved header", map[string]string{"Authorization": "Bearer override"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookupCalls := 0
+			_, err := execution.RunAuthorizationBatch(
+				t.Context(),
+				[]authorization.Case{c},
+				p,
+				time.Now().UTC(),
+				func(string) (string, bool) {
+					lookupCalls++
+					return "valid-token", true
+				},
+				execution.AuthorizationClientOptions{DefaultHeaders: tc.headers},
+			)
+			if err == nil {
+				t.Fatalf("RunAuthorizationBatch accepted %s", tc.name)
+			}
+			if lookupCalls != 0 {
+				t.Fatalf("credential lookup called %d times before header validation; want 0", lookupCalls)
+			}
+		})
+	}
+}
+
+func TestRunAuthorizationBatchResolvesCredentialsOnce(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			w.WriteHeader(http.StatusOK)
+		case "/documents/own", "/documents/extra":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"document":{"ok":true}}`))
+		case "/documents/other":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden"}`))
+		}
+	}))
+	defer srv.Close()
+
+	c, p := buildRunnerCaseAndPolicy(t, srv.URL, 4096, 5.0)
+	// One-shot lookup: only returns the token on the first call.
+	lookupCalls := 0
+	results, err := execution.RunAuthorizationBatch(
+		t.Context(),
+		[]authorization.Case{c, c},
+		p,
+		time.Now().UTC(),
+		func(name string) (string, bool) {
+			lookupCalls++
+			if lookupCalls == 1 && name == "VINTAR_RUNNER_TOKEN_A" {
+				return "one-shot-token", true
+			}
+			return "", false
+		},
+	)
+	if err != nil {
+		t.Fatalf("RunAuthorizationBatch failed with one-shot lookup: %v", err)
+	}
+	if lookupCalls != 1 {
+		t.Fatalf("lookupCalls = %d; want 1", lookupCalls)
+	}
+	if len(results) != 2 {
+		t.Fatalf("len(results) = %d; want 2", len(results))
+	}
+}
