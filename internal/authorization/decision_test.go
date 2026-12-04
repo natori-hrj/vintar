@@ -64,6 +64,20 @@ func TestAllReasonToVerdictMappings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewOperationResult: %v", err)
 	}
+	wantAssertions := []string{
+		authorization.AssertionMediaType,
+		authorization.AssertionPositiveControl,
+		authorization.AssertionRequiredJSONPointers,
+		authorization.AssertionStatusCode,
+	}
+	gotAssertions := opRes.AssertionIDs()
+	if strings.Join(gotAssertions, ",") != strings.Join(wantAssertions, ",") {
+		t.Fatalf("AssertionIDs = %v; want %v", gotAssertions, wantAssertions)
+	}
+	gotAssertions[0] = "mutated"
+	if opRes.AssertionIDs()[0] != authorization.AssertionMediaType {
+		t.Fatal("OperationResult.AssertionIDs was mutated through returned slice")
+	}
 	runRes := authorization.NewRunResult(c.ID(), []authorization.OperationResult{opRes}, 1)
 	ops := runRes.Operations()
 	ops[0] = authorization.OperationResult{}
