@@ -167,7 +167,9 @@ func (c *IdentityClient) Send(
 		res.Truncated = true
 		return res, nil
 	}
-	if res.Status == http.StatusSwitchingProtocols {
+	if (res.Status >= 100 && res.Status <= 199) ||
+		res.Status == http.StatusNoContent ||
+		res.Status == http.StatusNotModified {
 		return res, nil
 	}
 

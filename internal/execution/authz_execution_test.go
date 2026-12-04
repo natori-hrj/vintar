@@ -952,6 +952,47 @@ func TestAuthorizationExecutionPlanMutationDoesNotAffectExecution(t *testing.T) 
 }
 
 func TestAuthorizationExecutionRejectsUnsupportedContentEncoding(t *testing.T) {
+	// 204 No Content and 304 Not Modified carry no body and must succeed even
+	// with Content-Encoding: br without stopping subsequent identity sends.
+	for _, status := range []int{http.StatusNoContent, http.StatusNotModified} {
+		t.Run(fmt.Sprintf("bodyless_%d", status), func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/documents/a" {
+					w.Header().Set("Content-Encoding", "br")
+					w.WriteHeader(status)
+					return
+				}
+				w.WriteHeader(http.StatusOK)
+			}))
+			defer srv.Close()
+
+			c, p := buildMultiIdentityCaseAndPolicy(t, srv.URL, 10, 10.0, 5.0, 64)
+			exec, err := execution.NewAuthorizationExecution(c, p, time.Now().UTC(), func(string) (string, bool) {
+				return "tok", true
+			})
+			if err != nil {
+				t.Fatalf("NewAuthorizationExecution: %v", err)
+			}
+			defer exec.Close()
+
+			ctxA, _ := exec.Identity("tenant-a")
+			ctxPub, _ := exec.Identity("public-user")
+
+			res, err := ctxA.Send(t.Context(), execution.AuthorizationRequest{Method: authorization.MethodGET, URL: srv.URL + "/documents/a"})
+			if err != nil {
+				t.Fatalf("bodyless %d with Content-Encoding: br failed: %v", status, err)
+			}
+			if res.Status != status || len(res.Body) != 0 || res.Truncated {
+				t.Fatalf("unexpected response for %d: status=%d len=%d truncated=%v", status, res.Status, len(res.Body), res.Truncated)
+			}
+			resPub, err := ctxPub.Send(t.Context(), execution.AuthorizationRequest{Method: authorization.MethodGET, URL: srv.URL + "/health"})
+			if err != nil || resPub.Status != http.StatusOK {
+				t.Fatalf("subsequent identity send after %d failed: status=%d err=%v", status, resPub.Status, err)
+			}
+		})
+	}
+
+	// Responses with a body must still reject unsupported Content-Encoding: br.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Encoding", "br")
