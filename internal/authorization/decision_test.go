@@ -123,17 +123,29 @@ func TestEvaluateResponseTable(t *testing.T) {
 	}
 	deny302500Op := deny302500Case.Operations()[1]
 
-	// Positive control declaring status_codes = [200, 401] must still fail on 401.
-	posCtrl401Case, err := authorization.Parse([]byte(strings.Replace(
+	// Positive control declaring non-2xx statuses (401, 403, 404) must still fail.
+	posCtrlNon2xxCase, err := authorization.Parse([]byte(strings.Replace(
 		validCaseTOML,
 		"status_codes = [200]",
-		"status_codes = [200, 401]",
+		"status_codes = [200, 401, 403, 404]",
 		1,
 	)))
 	if err != nil {
-		t.Fatalf("Parse posCtrl401Case: %v", err)
+		t.Fatalf("Parse posCtrlNon2xxCase: %v", err)
 	}
-	posCtrl401Op := posCtrl401Case.Operations()[0]
+	posCtrlNon2xxOp := posCtrlNon2xxCase.Operations()[0]
+
+	// Deny with allow_empty_body=true, required=["/error"], forbidden=[].
+	denyReqOnlyCase, err := authorization.Parse([]byte(strings.Replace(
+		validCaseTOML,
+		"required_json_pointers = []\nforbidden_json_pointers = [\"/document\"]\nallow_empty_body = false",
+		"required_json_pointers = [\"/error\"]\nforbidden_json_pointers = []\nallow_empty_body = true",
+		1,
+	)))
+	if err != nil {
+		t.Fatalf("Parse denyReqOnlyCase: %v", err)
+	}
+	denyReqOnlyOp := denyReqOnlyCase.Operations()[1]
 
 	// Deny with nested forbidden pointer /items/id to test unevaluable pointer on array/scalar.
 	nestedForbCase, err := authorization.Parse([]byte(strings.Replace(
@@ -353,11 +365,27 @@ func TestEvaluateResponseTable(t *testing.T) {
 		},
 		{
 			name:         "positive control declaring 401 still fails with authentication_rejected on 401",
-			op:           posCtrl401Op,
+			op:           posCtrlNon2xxOp,
 			status:       401,
 			contentTypes: []string{"application/json"},
 			body:         []byte(`{"document":{"id":1}}`),
 			want:         authorization.ReasonAuthenticationRejected,
+		},
+		{
+			name:         "positive control declaring 403 still fails on 403",
+			op:           posCtrlNon2xxOp,
+			status:       403,
+			contentTypes: []string{"application/json"},
+			body:         []byte(`{"document":{"id":1}}`),
+			want:         authorization.ReasonDeclaredAllowObservedDeny,
+		},
+		{
+			name:         "positive control declaring 404 still fails on 404",
+			op:           posCtrlNon2xxOp,
+			status:       404,
+			contentTypes: []string{"application/json"},
+			body:         []byte(`{"document":{"id":1}}`),
+			want:         authorization.ReasonDeclaredAllowObservedDeny,
 		},
 		{
 			name:         "explicitly allowed empty body may omit Content-Type",
@@ -373,6 +401,14 @@ func TestEvaluateResponseTable(t *testing.T) {
 			status:       403,
 			contentTypes: []string{"application/json"},
 			body:         []byte(`{"document":1}`),
+			want:         authorization.ReasonAssertionNotEvaluable,
+		},
+		{
+			name:         "deny with required pointer only and no forbidden pointers on non-empty body is assertion_not_evaluable",
+			op:           denyReqOnlyOp,
+			status:       403,
+			contentTypes: []string{"application/json"},
+			body:         []byte(`{"error":"denied","document":1}`),
 			want:         authorization.ReasonAssertionNotEvaluable,
 		},
 		{

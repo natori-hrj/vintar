@@ -187,7 +187,7 @@ func (RunResult) String() string {
 func EvaluateResponse(op Operation, status int, contentTypes []string, body []byte) Reason {
 	// 3xx redirects, 429 rate limits, and 5xx server errors are always
 	// inconclusive regardless of declared status_codes.
-	// A positive control rejected with 401 never proves authentication succeeded.
+	// A positive control must observe a declared 2xx success status to confirm access.
 	switch {
 	case status >= 300 && status <= 399:
 		return ReasonRedirectObserved
@@ -197,6 +197,11 @@ func EvaluateResponse(op Operation, status int, contentTypes []string, body []by
 		return ReasonServerError
 	case op.Control() == ControlPositive && status == 401:
 		return ReasonAuthenticationRejected
+	case op.Control() == ControlPositive && (status < 200 || status > 299):
+		if status == 403 || status == 404 {
+			return ReasonDeclaredAllowObservedDeny
+		}
+		return ReasonUnexpectedStatus
 	}
 
 	assertions := op.Assertions()
@@ -263,13 +268,13 @@ func evaluateBodyAssertions(expected Expectation, body []byte, contentTypes []st
 	if hasDeclaredMediaType && !hasContentType {
 		return ReasonMediaTypeMismatch
 	}
-	if len(required) == 0 && len(forbidden) == 0 {
-		if expected == ExpectAllow {
-			return ReasonDeclaredAllowObservedSuccess
-		}
-		// Body is non-empty and no pointer assertions exist to confirm absence
-		// of protected fields.
+	if expected == ExpectDeny && len(forbidden) == 0 {
+		// Non-empty deny responses require at least one forbidden JSON pointer
+		// to confirm absence of protected fields.
 		return ReasonAssertionNotEvaluable
+	}
+	if len(required) == 0 && len(forbidden) == 0 {
+		return ReasonDeclaredAllowObservedSuccess
 	}
 
 	parsed, err := strictjson.Parse(body)
