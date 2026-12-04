@@ -169,6 +169,7 @@ func (c *IdentityClient) Send(
 	}
 	if (res.Status >= 100 && res.Status <= 199) ||
 		res.Status == http.StatusNoContent ||
+		res.Status == http.StatusResetContent ||
 		res.Status == http.StatusNotModified {
 		return res, nil
 	}

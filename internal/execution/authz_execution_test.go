@@ -952,9 +952,9 @@ func TestAuthorizationExecutionPlanMutationDoesNotAffectExecution(t *testing.T) 
 }
 
 func TestAuthorizationExecutionRejectsUnsupportedContentEncoding(t *testing.T) {
-	// 204 No Content and 304 Not Modified carry no body and must succeed even
-	// with Content-Encoding: br without stopping subsequent identity sends.
-	for _, status := range []int{http.StatusNoContent, http.StatusNotModified} {
+	// 204 No Content, 205 Reset Content, and 304 Not Modified carry no body and
+	// must succeed even with Content-Encoding: br without stopping subsequent sends.
+	for _, status := range []int{http.StatusNoContent, http.StatusResetContent, http.StatusNotModified} {
 		t.Run(fmt.Sprintf("bodyless_%d", status), func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.URL.Path == "/documents/a" {
