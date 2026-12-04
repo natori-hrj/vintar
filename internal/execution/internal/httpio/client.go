@@ -214,6 +214,10 @@ func newDeflateReader(r io.Reader) (io.ReadCloser, error) {
 	return nil, err
 }
 
+func newGzipReader(r io.Reader) (io.ReadCloser, error) {
+	return gzip.NewReader(r)
+}
+
 func newTransport() *http.Transport {
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)

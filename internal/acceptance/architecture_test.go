@@ -181,6 +181,8 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 			if path != httpTransportPackage {
 				t.Errorf("transport dependency outside %s: %s imports %s", httpTransportPackage, path, dep)
 			}
+		case dep == "net/http/cookiejar" && path == httpTransportPackage:
+			// Per-identity cookie jar isolation stays inside httpio.
 		case strings.HasPrefix(dep, "net/http/") || dep == "net/rpc" || dep == "net/smtp":
 			t.Errorf("unapproved network dependency: %s imports %s", path, dep)
 		case dep == tomlModule || strings.HasPrefix(dep, tomlModule+"/"):

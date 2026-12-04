@@ -55,6 +55,9 @@ const (
 	AuthzCodeAuthMaterialUnavailable         AuthzCode = "auth_material_unavailable"
 	AuthzCodeAuthConfigInvalid               AuthzCode = "auth_configuration_invalid"
 	AuthzCodeAuthCollision                   AuthzCode = "auth_collision"
+	AuthzCodeIdentityUnavailable             AuthzCode = "authorization_identity_unavailable"
+	AuthzCodeOperationUnapproved             AuthzCode = "authorization_operation_unapproved"
+	AuthzCodeExecutionClosed                 AuthzCode = "authorization_execution_closed"
 )
 
 // AuthorizationError is a closed diagnostic that never echoes policy values,
