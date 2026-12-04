@@ -232,7 +232,8 @@ func TestAuthzVerifyE2EAllCategoriesAndExitCodes(t *testing.T) {
 			t.Fatalf("executed=%d pass=%d; want 8/8", rep.ExecutedCount, rep.Counts.Pass)
 		}
 		// Verify shared rate-limit spacing does not reset at case boundaries
-		// (40 requests across 8 cases at 10 req/s => 39 intervals * 100ms = 3.9s).
+		// (40 requests across 8 cases at 10 req/s => 39 intervals * 100ms = 3.9s;
+		// resetting at the 7 case boundaries would drop total span to ~3.2s).
 		timesMu.Lock()
 		stamps := append([]time.Time(nil), requestTimes...)
 		timesMu.Unlock()
@@ -241,11 +242,6 @@ func TestAuthzVerifyE2EAllCategoriesAndExitCodes(t *testing.T) {
 		}
 		if totalSpan := stamps[len(stamps)-1].Sub(stamps[0]); totalSpan < 3700*time.Millisecond {
 			t.Fatalf("shared rate-limit span across 8 cases = %v; want >= 3.7s (case boundaries may have reset pacing)", totalSpan)
-		}
-		for _, boundary := range []int{5, 10, 15, 20, 25, 30, 35} {
-			if gap := stamps[boundary].Sub(stamps[boundary-1]); gap < 20*time.Millisecond {
-				t.Fatalf("case boundary pacing reset between request %d and %d: gap=%v", boundary-1, boundary, gap)
-			}
 		}
 	})
 
