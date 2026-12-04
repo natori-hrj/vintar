@@ -108,13 +108,59 @@ func VerdictForReason(r Reason) (Verdict, bool) {
 // OperationResult is an immutable, redacted evaluation outcome for one cell.
 // It never retains response bodies, headers, URLs, or credential material.
 type OperationResult struct {
-	operationID string
-	identityID  string
-	resourceID  string
-	control     ControlKind
-	expected    Expectation
-	verdict     Verdict
-	reason      Reason
+	operationID  string
+	identityID   string
+	resourceID   string
+	control      ControlKind
+	expected     Expectation
+	verdict      Verdict
+	reason       Reason
+	assertionIDs []string
+}
+
+// Closed bounded assertion identifiers exposed in Authorization Report v1.
+const (
+	AssertionAllowEmptyBody        = "allow_empty_body"
+	AssertionForbiddenJSONPointers = "forbidden_json_pointers"
+	AssertionMediaType             = "media_type"
+	AssertionPositiveControl       = "positive_control"
+	AssertionRequiredJSONPointers  = "required_json_pointers"
+	AssertionStatusCode            = "status_code"
+)
+
+// AllAssertionIDs returns the closed set of bounded authorization assertion IDs
+// in canonical lexicographical order.
+func AllAssertionIDs() []string {
+	return []string{
+		AssertionAllowEmptyBody,
+		AssertionForbiddenJSONPointers,
+		AssertionMediaType,
+		AssertionPositiveControl,
+		AssertionRequiredJSONPointers,
+		AssertionStatusCode,
+	}
+}
+
+func deriveAssertionIDs(op Operation) []string {
+	assertions := op.Assertions()
+	ids := make([]string, 0, 6)
+	if assertions.AllowEmptyBody() {
+		ids = append(ids, AssertionAllowEmptyBody)
+	}
+	if len(assertions.ForbiddenJSONPointers()) > 0 {
+		ids = append(ids, AssertionForbiddenJSONPointers)
+	}
+	if _, ok := assertions.MediaType(); ok {
+		ids = append(ids, AssertionMediaType)
+	}
+	if op.Control() == ControlPositive {
+		ids = append(ids, AssertionPositiveControl)
+	}
+	if len(assertions.RequiredJSONPointers()) > 0 {
+		ids = append(ids, AssertionRequiredJSONPointers)
+	}
+	ids = append(ids, AssertionStatusCode)
+	return ids
 }
 
 // NewOperationResult builds an OperationResult and enforces the closed
@@ -125,13 +171,14 @@ func NewOperationResult(op Operation, reason Reason) (OperationResult, error) {
 		return OperationResult{}, errSchemaInvalid()
 	}
 	return OperationResult{
-		operationID: op.ID(),
-		identityID:  op.IdentityID(),
-		resourceID:  op.ResourceID(),
-		control:     op.Control(),
-		expected:    op.Expected(),
-		verdict:     verdict,
-		reason:      reason,
+		operationID:  op.ID(),
+		identityID:   op.IdentityID(),
+		resourceID:   op.ResourceID(),
+		control:      op.Control(),
+		expected:     op.Expected(),
+		verdict:      verdict,
+		reason:       reason,
+		assertionIDs: deriveAssertionIDs(op),
 	}, nil
 }
 
@@ -142,6 +189,9 @@ func (r OperationResult) Control() ControlKind  { return r.control }
 func (r OperationResult) Expected() Expectation { return r.expected }
 func (r OperationResult) Verdict() Verdict      { return r.verdict }
 func (r OperationResult) Reason() Reason        { return r.reason }
+func (r OperationResult) AssertionIDs() []string {
+	return slices.Clone(r.assertionIDs)
+}
 
 // Format omits result details from casual formatting.
 func (OperationResult) Format(state fmt.State, _ rune) {

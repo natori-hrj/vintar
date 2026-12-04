@@ -105,7 +105,7 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 		httpTransportPackage:            {"internal/httpurl"},
 		"internal/httpurl":              nil,
 		policyReaderPackage:             nil,
-		"internal/report":               {"internal/decision", "internal/strictjson"},
+		"internal/report":               {"internal/authorization", "internal/decision", "internal/strictjson"},
 		"internal/sqliprofile":          {"internal/decision"},
 		"internal/strictjson":           nil,
 		"internal/localfs":              nil,

@@ -1,0 +1,80 @@
+{
+  "cases": [
+    {
+      "case_id": "tenant-document-read",
+      "counts": {
+        "conforms": 3,
+        "inconclusive": 0,
+        "violation": 0
+      },
+      "operations": [
+        {
+          "assertion_ids": [
+            "media_type",
+            "positive_control",
+            "required_json_pointers",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "own-document",
+          "verdict": "conforms"
+        },
+        {
+          "assertion_ids": [
+            "forbidden_json_pointers",
+            "media_type",
+            "status_code"
+          ],
+          "control": "negative",
+          "expected": "deny",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-deny",
+          "reason_code": "declared_deny_observed_denial",
+          "resource_id": "other-document",
+          "verdict": "conforms"
+        },
+        {
+          "assertion_ids": [
+            "allow_empty_body",
+            "positive_control",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "public-user",
+          "operation_id": "public-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "health",
+          "verdict": "conforms"
+        }
+      ],
+      "requests_used": 3,
+      "status": "pass"
+    }
+  ],
+  "complete": true,
+  "counts": {
+    "fail": 0,
+    "inconclusive": 0,
+    "not_run": 0,
+    "pass": 1
+  },
+  "executed_case_ids": [
+    "tenant-document-read"
+  ],
+  "executed_count": 1,
+  "exit_code": 0,
+  "not_run_case_ids": [],
+  "planned_case_ids": [
+    "tenant-document-read"
+  ],
+  "planned_count": 1,
+  "report_type": "authorization_regression",
+  "requests_used": 3,
+  "schema_version": 1,
+  "status": "pass"
+}

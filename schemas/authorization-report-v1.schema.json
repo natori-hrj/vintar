@@ -1,0 +1,175 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/natori-hrj/vintar/blob/main/schemas/authorization-report-v1.schema.json",
+  "title": "Vintar Authorization Report v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "report_type",
+    "status",
+    "complete",
+    "exit_code",
+    "planned_case_ids",
+    "executed_case_ids",
+    "not_run_case_ids",
+    "planned_count",
+    "executed_count",
+    "requests_used",
+    "counts",
+    "cases"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "report_type": { "const": "authorization_regression" },
+    "status": { "$ref": "#/$defs/status" },
+    "complete": { "type": "boolean" },
+    "exit_code": { "enum": [0, 1, 3] },
+    "planned_case_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/alias" }
+    },
+    "executed_case_ids": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/alias" }
+    },
+    "not_run_case_ids": {
+      "type": "array",
+      "maxItems": 128,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/alias" }
+    },
+    "planned_count": { "type": "integer", "minimum": 1, "maximum": 128 },
+    "executed_count": { "type": "integer", "minimum": 1, "maximum": 128 },
+    "requests_used": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+    "counts": { "$ref": "#/$defs/run_counts" },
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 128,
+      "items": { "$ref": "#/$defs/case_result" }
+    }
+  },
+  "$defs": {
+    "alias": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
+      "maxLength": 64
+    },
+    "status": {
+      "type": "string",
+      "enum": ["pass", "fail", "inconclusive"]
+    },
+    "run_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["fail", "inconclusive", "not_run", "pass"],
+      "properties": {
+        "fail": { "type": "integer", "minimum": 0, "maximum": 128 },
+        "inconclusive": { "type": "integer", "minimum": 0, "maximum": 128 },
+        "not_run": { "type": "integer", "minimum": 0, "maximum": 128 },
+        "pass": { "type": "integer", "minimum": 0, "maximum": 128 }
+      }
+    },
+    "case_counts": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["conforms", "inconclusive", "violation"],
+      "properties": {
+        "conforms": { "type": "integer", "minimum": 0, "maximum": 128 },
+        "inconclusive": { "type": "integer", "minimum": 0, "maximum": 128 },
+        "violation": { "type": "integer", "minimum": 0, "maximum": 128 }
+      }
+    },
+    "assertion_id": {
+      "type": "string",
+      "enum": [
+        "allow_empty_body",
+        "forbidden_json_pointers",
+        "media_type",
+        "positive_control",
+        "required_json_pointers",
+        "status_code"
+      ]
+    },
+    "reason_code": {
+      "type": "string",
+      "enum": [
+        "declared_allow_observed_success",
+        "declared_deny_observed_denial",
+        "declared_deny_observed_success",
+        "protected_marker_present",
+        "declared_allow_observed_deny",
+        "allow_assertion_mismatch",
+        "positive_control_failed",
+        "authentication_rejected",
+        "redirect_observed",
+        "server_error",
+        "rate_limited",
+        "transport_timeout",
+        "transport_failed",
+        "response_truncated",
+        "response_too_large",
+        "media_type_mismatch",
+        "response_parse_failed",
+        "assertion_not_evaluable",
+        "unexpected_status",
+        "request_budget_exhausted",
+        "execution_deadline_exceeded"
+      ]
+    },
+    "case_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["case_id", "status", "requests_used", "counts", "operations"],
+      "properties": {
+        "case_id": { "$ref": "#/$defs/alias" },
+        "status": { "$ref": "#/$defs/status" },
+        "requests_used": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "counts": { "$ref": "#/$defs/case_counts" },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/operation_result" }
+        }
+      }
+    },
+    "operation_result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "operation_id",
+        "identity_id",
+        "resource_id",
+        "control",
+        "expected",
+        "verdict",
+        "reason_code",
+        "assertion_ids"
+      ],
+      "properties": {
+        "operation_id": { "$ref": "#/$defs/alias" },
+        "identity_id": { "$ref": "#/$defs/alias" },
+        "resource_id": { "$ref": "#/$defs/alias" },
+        "control": { "type": "string", "enum": ["positive", "negative"] },
+        "expected": { "type": "string", "enum": ["allow", "deny"] },
+        "verdict": { "type": "string", "enum": ["conforms", "violation", "inconclusive"] },
+        "reason_code": { "$ref": "#/$defs/reason_code" },
+        "assertion_ids": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/assertion_id" }
+        }
+      }
+    }
+  }
+}
