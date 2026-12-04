@@ -158,11 +158,12 @@ func RunAuthorizationBatch(
 		}
 	}
 
-	// Verify credential availability for every case before sending the first request.
-	for _, plan := range plans {
-		if _, err := plan.ResolveCredentials(now, lookup); err != nil {
-			return nil, err
-		}
+	// Resolve credentials once across the batch (all cases share the policy's
+	// identity roster) before sending the first request, and pass them to each
+	// case execution without re-invoking lookup.
+	creds, err := plans[0].ResolveCredentials(now, lookup)
+	if err != nil {
+		return nil, err
 	}
 
 	results := make([]authorization.RunResult, 0, len(cases))
@@ -170,7 +171,7 @@ func RunAuthorizationBatch(
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		exec, err := newAuthorizationExecutionWithPlan(plans[n], sharedGovernor, now, lookup, opt)
+		exec, err := newAuthorizationExecutionWithPlan(plans[n], sharedGovernor, creds, now, lookup, opt)
 		if err != nil {
 			return nil, err
 		}

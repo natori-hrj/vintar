@@ -148,12 +148,13 @@ func NewAuthorizationExecution(
 		opt = opts[0]
 	}
 
-	return newAuthorizationExecutionWithPlan(plan, nil, now, lookup, opt)
+	return newAuthorizationExecutionWithPlan(plan, nil, nil, now, lookup, opt)
 }
 
 func newAuthorizationExecutionWithPlan(
 	plan *AuthorizationPreflightPlan,
 	sharedGovernor *Governor,
+	preResolved map[string]Credential,
 	now time.Time,
 	lookup func(string) (string, bool),
 	opt AuthorizationClientOptions,
@@ -210,10 +211,15 @@ func newAuthorizationExecutionWithPlan(
 	}
 
 	// Resolve credentials only after preflight, default headers, and governor
-	// configuration are all validated.
-	creds, err := plan.ResolveCredentials(now, lookup)
-	if err != nil {
-		return nil, err
+	// configuration are all validated. Reuse pre-resolved credentials when
+	// executing a preflighted batch so each identity is resolved once.
+	creds := preResolved
+	if creds == nil {
+		var err error
+		creds, err = plan.ResolveCredentials(now, lookup)
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	reservedList := plan.ReservedHeaders()
