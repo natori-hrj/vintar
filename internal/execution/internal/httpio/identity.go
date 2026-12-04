@@ -17,14 +17,19 @@ import (
 	"github.com/natori-hrj/vintar/internal/httpurl"
 )
 
+// ErrBodyRead identifies a failure while reading or decoding a response body
+// (e.g., premature EOF, corrupt compression, or unsupported Content-Encoding).
+var ErrBodyRead = errors.New("HTTP response body read failed")
+
 // IdentityResponse is the bounded HTTP response returned by IdentityClient.
-// It retains only status, content-type, bounded body bytes, truncation, and elapsed time.
+// It retains only status, content-type values, bounded body bytes, truncation, and elapsed time.
 type IdentityResponse struct {
-	Status      int
-	ContentType string
-	Body        []byte
-	Truncated   bool
-	Elapsed     time.Duration
+	Status       int
+	ContentType  string
+	ContentTypes []string
+	Body         []byte
+	Truncated    bool
+	Elapsed      time.Duration
 }
 
 // IdentityClient owns one isolated http.Transport connection pool and one
@@ -162,6 +167,8 @@ func (c *IdentityClient) Send(
 	}
 
 	res.Status = reply.StatusCode
+	ctValues := reply.Header.Values("Content-Type")
+	res.ContentTypes = slices.Clone(ctValues)
 	res.ContentType = reply.Header.Get("Content-Type")
 	if res.Status == http.StatusTooManyRequests {
 		res.Truncated = true
@@ -187,7 +194,7 @@ func readBoundedBody(ctx context.Context, reply *http.Response, limit int64) ([]
 	var reader io.Reader = reply.Body
 	encodings := strings.Split(strings.Join(reply.Header.Values("Content-Encoding"), ","), ",")
 	if len(encodings) > 16 {
-		return nil, false, errors.New("HTTP response encoding chain is too long")
+		return nil, false, ErrBodyRead
 	}
 	for i := len(encodings) - 1; i >= 0; i-- {
 		var openDecoder func(io.Reader) (io.ReadCloser, error)
@@ -199,21 +206,27 @@ func readBoundedBody(ctx context.Context, reply *http.Response, limit int64) ([]
 		case "deflate":
 			openDecoder = newDeflateReader
 		default:
-			return nil, false, errors.New("unsupported HTTP response content encoding")
+			return nil, false, ErrBodyRead
 		}
 		decoded, err := openDecoder(reader)
 		if err == io.EOF {
 			return nil, false, ctx.Err()
 		}
 		if err != nil {
-			return nil, false, safeError(ctx, "HTTP response body read failed")
+			if ctx.Err() != nil {
+				return nil, false, ctx.Err()
+			}
+			return nil, false, ErrBodyRead
 		}
 		defer decoded.Close()
 		reader = decoded
 	}
 	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
 	if err != nil {
-		return nil, false, safeError(ctx, "HTTP response body read failed")
+		if ctx.Err() != nil {
+			return nil, false, ctx.Err()
+		}
+		return nil, false, ErrBodyRead
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, false, err

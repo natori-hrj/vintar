@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/natori-hrj/vintar/internal/authorization"
@@ -33,11 +34,12 @@ type AuthorizationRequest struct {
 // AuthorizationResponse is the bounded, redacted response returned by an
 // isolated authorization identity context.
 type AuthorizationResponse struct {
-	Status      int
-	ContentType string
-	Body        []byte
-	Truncated   bool
-	Elapsed     time.Duration
+	Status       int
+	ContentType  string
+	ContentTypes []string
+	Body         []byte
+	Truncated    bool
+	Elapsed      time.Duration
 }
 
 // Format omits response body bytes and metadata from formatted diagnostics.
@@ -98,6 +100,7 @@ type AuthorizationExecution struct {
 	closed           *bool
 	runCtx           context.Context
 	runCancel        context.CancelFunc
+	requestsUsed     *atomic.Int64
 	plan             *AuthorizationPreflightPlan
 	governor         *Governor
 	timeout          time.Duration
@@ -212,6 +215,7 @@ func NewAuthorizationExecution(
 		closed:           &closedFlag,
 		runCtx:           runCtx,
 		runCancel:        runCancel,
+		requestsUsed:     new(atomic.Int64),
 		plan:             plan,
 		governor:         governor,
 		timeout:          timeout,
@@ -265,6 +269,14 @@ func (e *AuthorizationExecution) Plan() *AuthorizationPreflightPlan {
 		return nil
 	}
 	return e.plan.clone()
+}
+
+// RequestsUsed returns the number of HTTP requests dispatched in this execution.
+func (e *AuthorizationExecution) RequestsUsed() int {
+	if e == nil || e.requestsUsed == nil {
+		return 0
+	}
+	return int(e.requestsUsed.Load())
 }
 
 // Identity returns the isolated execution context for one declared identity.
@@ -389,35 +401,42 @@ func (c *AuthorizationIdentityContext) Send(ctx context.Context, req Authorizati
 	defer stopCancel()
 
 	var response AuthorizationResponse
-	err = c.exec.governor.Run(sendCtx, func(reqCtx context.Context, limit int64) (bool, error) {
+	var sendErr error
+	err = c.exec.governor.run(sendCtx, func(reqCtx context.Context, limit int64) (bool, error) {
 		c.exec.mu.Lock()
 		isClosed := *c.exec.closed
 		c.exec.mu.Unlock()
 		if isClosed || c.exec.runCtx.Err() != nil {
 			return false, authzExecutionClosedErr()
 		}
-		res, sendErr := c.client.Send(reqCtx, httpio.Request{
+		c.exec.requestsUsed.Add(1)
+		var res httpio.IdentityResponse
+		res, sendErr = c.client.Send(reqCtx, httpio.Request{
 			Method:  string(req.Method),
 			URL:     req.URL,
 			Headers: finalHeaders,
 		}, c.exec.timeout, limit, c.exec.suppressDefaults)
 		if sendErr != nil {
-			return false, sendErr
+			return false, nil
 		}
 		response = AuthorizationResponse{
-			Status:      res.Status,
-			ContentType: res.ContentType,
-			Body:        res.Body,
-			Truncated:   res.Truncated,
-			Elapsed:     res.Elapsed,
+			Status:       res.Status,
+			ContentType:  res.ContentType,
+			ContentTypes: res.ContentTypes,
+			Body:         res.Body,
+			Truncated:    res.Truncated,
+			Elapsed:      res.Elapsed,
 		}
 		return false, nil
-	})
+	}, false)
 	if err != nil {
 		if c.exec.runCtx.Err() != nil {
 			return AuthorizationResponse{}, authzExecutionClosedErr()
 		}
 		return AuthorizationResponse{}, err
+	}
+	if sendErr != nil {
+		return AuthorizationResponse{}, sendErr
 	}
 	return response, nil
 }
