@@ -705,6 +705,59 @@ func TestParseAuthorizationReportRejectsSemanticMutations(t *testing.T) {
 			t.Fatal("ParseAuthorizationReport accepted assertion_not_evaluable on allow with allow_empty_body and no pointers")
 		}
 	})
+	t.Run("case executed after batch stop reason is rejected by marshal and parser", func(t *testing.T) {
+		for _, stop := range []authorization.Reason{
+			authorization.ReasonExecutionDeadlineExceeded,
+			authorization.ReasonRequestBudgetExhausted,
+		} {
+			stoppedRun := mustBuildAuthzRunResult(t, "case-stopped", [3]authorization.Reason{
+				stop, stop, stop,
+			}, 0)
+			afterRun := mustBuildAuthzRunResult(t, "case-after", [3]authorization.Reason{
+				authorization.ReasonDeclaredAllowObservedSuccess,
+				authorization.ReasonDeclaredDenyObservedDenial,
+				authorization.ReasonDeclaredAllowObservedSuccess,
+			}, 3)
+			if _, exit, err := MarshalAuthorizationReport(
+				[]string{"case-stopped", "case-after"},
+				[]authorization.RunResult{stoppedRun, afterRun},
+				false,
+			); err == nil || exit != 2 {
+				t.Fatalf("MarshalAuthorizationReport accepted case after %s: exit=%d err=%v", stop, exit, err)
+			}
+			// Build a raw JSON document directly to verify ParseAuthorizationReport also rejects it.
+			rep1, _, err := ProjectAuthorizationReport([]string{"case-stopped"}, []authorization.RunResult{stoppedRun})
+			if err != nil {
+				t.Fatalf("ProjectAuthorizationReport(stopped): %v", err)
+			}
+			rep2, _, err := ProjectAuthorizationReport([]string{"case-after"}, []authorization.RunResult{afterRun})
+			if err != nil {
+				t.Fatalf("ProjectAuthorizationReport(after): %v", err)
+			}
+			combined := AuthorizationReport{
+				SchemaVersion: AuthorizationReportVersion,
+				ReportType:    AuthorizationReportType,
+				Status:        Inconclusive,
+				Complete:      true,
+				ExitCode:      3,
+				PlannedIDs:    []string{"case-stopped", "case-after"},
+				ExecutedIDs:   []string{"case-stopped", "case-after"},
+				NotRunIDs:     []string{},
+				PlannedCount:  2,
+				ExecutedCount: 2,
+				RequestsUsed:  3,
+				Counts:        Counts{Pass: 1, Inconclusive: 1},
+				Cases:         []AuthorizationCaseResult{rep1.Cases[0], rep2.Cases[0]},
+			}
+			rawCombined, err := json.Marshal(combined)
+			if err != nil {
+				t.Fatalf("json.Marshal combined: %v", err)
+			}
+			if _, err := ParseAuthorizationReport(rawCombined); err == nil {
+				t.Fatalf("ParseAuthorizationReport accepted case after %s", stop)
+			}
+		}
+	})
 	t.Run("deny without forbidden_json_pointers cannot report response_parse_failed", func(t *testing.T) {
 		raw := mutate(t, func(d map[string]any) {
 			d["status"] = "inconclusive"

@@ -2,6 +2,7 @@ package authorization
 
 import (
 	"crypto/sha256"
+	"math"
 	"regexp"
 	"strconv"
 	"strings"
@@ -408,7 +409,7 @@ func parseAssertions(raw any, expected Expectation) (Assertions, error) {
 		}
 	}
 
-	statusCodes, err := parseStatusCodes(m["status_codes"])
+	statusCodes, statusCodeIsFloat, err := parseStatusCodes(m["status_codes"])
 	if err != nil {
 		return Assertions{}, err
 	}
@@ -466,6 +467,7 @@ func parseAssertions(raw any, expected Expectation) (Assertions, error) {
 
 	return Assertions{
 		statusCodes:           statusCodes,
+		statusCodeIsFloat:     statusCodeIsFloat,
 		mediaType:             mediaType,
 		hasMediaType:          hasMediaType,
 		requiredJSONPointers:  requiredPointers,
@@ -474,26 +476,40 @@ func parseAssertions(raw any, expected Expectation) (Assertions, error) {
 	}, nil
 }
 
-func parseStatusCodes(raw any) ([]int, error) {
+func parseStatusCodes(raw any) ([]int, []bool, error) {
 	items, ok := raw.([]any)
 	if !ok || len(items) < 1 || len(items) > maxStatusCodes {
-		return nil, errSchemaInvalid()
+		return nil, nil, errSchemaInvalid()
 	}
 	out := make([]int, 0, len(items))
+	isFloat := make([]bool, 0, len(items))
 	seen := make(map[int]struct{}, len(items))
 	for _, item := range items {
-		code64, ok := item.(int64)
-		if !ok || code64 < 100 || code64 > 599 {
-			return nil, errSchemaInvalid()
+		var code int
+		var floatForm bool
+		switch v := item.(type) {
+		case int64:
+			if v < 100 || v > 599 {
+				return nil, nil, errSchemaInvalid()
+			}
+			code = int(v)
+		case float64:
+			if math.IsNaN(v) || math.IsInf(v, 0) || math.Trunc(v) != v || v < 100 || v > 599 {
+				return nil, nil, errSchemaInvalid()
+			}
+			code = int(v)
+			floatForm = true
+		default:
+			return nil, nil, errSchemaInvalid()
 		}
-		code := int(code64)
 		if _, dup := seen[code]; dup {
-			return nil, errSchemaInvalid()
+			return nil, nil, errSchemaInvalid()
 		}
 		seen[code] = struct{}{}
 		out = append(out, code)
+		isFloat = append(isFloat, floatForm)
 	}
-	return out, nil
+	return out, isFloat, nil
 }
 
 func parseJSONPointers(raw any) ([]string, error) {

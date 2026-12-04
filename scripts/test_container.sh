@@ -11,9 +11,11 @@ cleanup() {
 }
 trap cleanup EXIT
 
-mkdir -p -- "$root/linux/amd64"
+mkdir -p -- "$root/linux/amd64" "$root/internal/authorization"
 CGO_ENABLED=0 go build -trimpath -buildvcs=true -o "$root/linux/amd64/vintar" ./cmd/vintar
 cp -- Dockerfile "$root/Dockerfile"
+cp -- LICENSE "$root/LICENSE"
+cp -- internal/authorization/hostname_tables.LICENSE "$root/internal/authorization/hostname_tables.LICENSE"
 docker buildx build --load --platform linux/amd64 --tag "$image" "$root"
 
 expected=$(go run ./cmd/vintar version)

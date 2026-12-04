@@ -63,6 +63,9 @@ func canonicalCaseJSON(c Case) []byte {
 				b.WriteByte(',')
 			}
 			b.WriteString(strconv.Itoa(code))
+			if j < len(op.assertions.statusCodeIsFloat) && op.assertions.statusCodeIsFloat[j] {
+				b.WriteString(".0")
+			}
 		}
 		b.WriteString(`]}`)
 

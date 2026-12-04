@@ -236,7 +236,11 @@ func (r AuthorizationReport) Validate() error {
 	}
 
 	totals := batchTotals{counts: Counts{NotRun: len(r.NotRunIDs)}}
+	batchStopped := false
 	for i, c := range r.Cases {
+		if batchStopped {
+			return errAuthzReportInvalid
+		}
 		if c.CaseID != r.ExecutedIDs[i] {
 			return errAuthzReportInvalid
 		}
@@ -245,6 +249,11 @@ func (r AuthorizationReport) Validate() error {
 		}
 		if err := totals.add(c.Status, c.RequestsUsed); err != nil {
 			return errAuthzReportInvalid
+		}
+		lastReason := c.Operations[len(c.Operations)-1].ReasonCode
+		if lastReason == authorization.ReasonExecutionDeadlineExceeded ||
+			lastReason == authorization.ReasonRequestBudgetExhausted {
+			batchStopped = true
 		}
 	}
 

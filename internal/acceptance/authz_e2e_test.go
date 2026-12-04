@@ -354,3 +354,108 @@ func TestAuthzVerifyE2EAllCategoriesAndExitCodes(t *testing.T) {
 		}
 	})
 }
+
+func TestAuthzVerifyDoesNotLeakUnsolicitedKeepAliveBytesToStderr(t *testing.T) {
+	root := repoRoot(t)
+	binary := productBinary(t, root)
+
+	const unsolicitedCanary = "UNSOLICITED_KEEPALIVE_CANARY_65432"
+	const tokenCanary = "E2E_KEEPALIVE_TOKEN_11223"
+
+	var firstSent atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/health":
+			w.WriteHeader(http.StatusOK)
+		case "/documents/own":
+			if !firstSent.Swap(true) {
+				if hj, ok := w.(http.Hijacker); ok {
+					conn, buf, err := hj.Hijack()
+					if err == nil {
+						body := `{"document":{"ok":true}}`
+						_, _ = fmt.Fprintf(buf, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n\r\n%s", len(body), body)
+						_ = buf.Flush()
+						// Push unsolicited bytes onto the idle keep-alive connection.
+						// Without silencing stdlib log in cmd/vintar, net/http writes
+						// the leading bytes directly to process stderr.
+						time.Sleep(15 * time.Millisecond)
+						_, _ = conn.Write([]byte("HTTP/1.1 200 OK\r\nX-Leak: " + unsolicitedCanary + "\r\n\r\n"))
+						time.Sleep(30 * time.Millisecond)
+						_ = conn.Close()
+						return
+					}
+				}
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"document":{"ok":true}}`))
+		case "/documents/other":
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(`{"error":"forbidden"}`))
+		}
+	}))
+	defer srv.Close()
+
+	workDir := t.TempDir()
+	casesDir := filepath.Join(workDir, "cases")
+	if err := os.Mkdir(casesDir, 0750); err != nil {
+		t.Fatalf("mkdir cases: %v", err)
+	}
+	caseSrc := strings.ReplaceAll(authorizationCaseFixture, "https://placeholder.invalid", srv.URL)
+	c, err := authorization.Parse([]byte(caseSrc))
+	if err != nil {
+		t.Fatalf("authorization.Parse: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(casesDir, "case.toml"), []byte(caseSrc), 0600); err != nil {
+		t.Fatalf("write case: %v", err)
+	}
+
+	policyDoc := map[string]any{
+		"schema_version": 1,
+		"policy_type":    "authorization_execution",
+		"identities": []any{
+			map[string]any{"identity_id": "tenant-a-reader", "authentication": "required", "credential_kind": "bearer", "env_var": "VINTAR_KA_TOKEN_A", "header_name": "Authorization"},
+			map[string]any{"identity_id": "public-user", "authentication": "none"},
+		},
+		"approvals": []any{
+			map[string]any{
+				"case_id":           c.ID(),
+				"case_sha256":       c.SHA256(),
+				"origin":            srv.URL,
+				"environment_class": c.EnvironmentClass(),
+				"operations": []any{
+					map[string]any{"operation_id": "tenant-a-control", "identity_id": "tenant-a-reader", "method": "GET", "path": "/documents/own", "expected": "allow"},
+					map[string]any{"operation_id": "tenant-a-deny", "identity_id": "tenant-a-reader", "method": "GET", "path": "/documents/other", "expected": "deny"},
+					map[string]any{"operation_id": "public-control", "identity_id": "public-user", "method": "GET", "path": "/health", "expected": "allow"},
+				},
+			},
+		},
+		"limits": map[string]any{
+			"max_requests":            10,
+			"max_requests_per_second": 5.0,
+			"max_timeout_seconds":     5.0,
+			"max_response_size":       4096,
+		},
+	}
+	policyBytes, err := json.Marshal(policyDoc)
+	if err != nil {
+		t.Fatalf("json.Marshal: %v", err)
+	}
+
+	inv := runProductWithEnvTimeout(t, binary, workDir, 10*time.Second, []string{
+		"VINTAR_TARGET_ORIGIN=" + srv.URL,
+		execution.EnvAuthorizationPolicyJSON + "=" + string(policyBytes),
+		"VINTAR_KA_TOKEN_A=" + tokenCanary,
+	}, "authz", "verify", "--cases", "cases", "--authorized")
+
+	if strings.Contains(inv.stderr, unsolicitedCanary) || strings.Contains(inv.stderr, "Unsolicited response") {
+		t.Fatalf("process stderr leaked unsolicited keep-alive bytes: %q", inv.stderr)
+	}
+	if strings.Contains(inv.stdout, unsolicitedCanary) || strings.Contains(inv.stdout, tokenCanary) {
+		t.Fatalf("process stdout leaked canary: %q", inv.stdout)
+	}
+	if inv.code != 0 || inv.stderr != "" {
+		t.Fatalf("exit=%d stderr=%q; want 0 and empty stderr", inv.code, inv.stderr)
+	}
+}

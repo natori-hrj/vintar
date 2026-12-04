@@ -125,20 +125,31 @@ func TestAuthorizationCaseV1SchemaConformance(t *testing.T) {
 		t.Fatalf("2048-char request.url failed authorization.Parse: %v", err)
 	}
 
-	// Float version = 1.0 and Unicode IDN hosts must be accepted by both the published schema and authorization.Parse.
+	// Float version = 1.0, float status_codes = [200.0], and Unicode IDN hosts must be accepted by both the published schema and authorization.Parse.
 	for _, tc := range []struct {
 		name string
 		src  string
 	}{
 		{"float-version-1.0", strings.Replace(authorizationCaseFixture, "version = 1", "version = 1.0", 1)},
+		{"float-status-code-200.0", strings.Replace(authorizationCaseFixture, "status_codes = [200]", "status_codes = [200.0]", 1)},
 		{"unicode-idn-host", strings.ReplaceAll(authorizationCaseFixture, "placeholder.invalid", "bücher.invalid")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := schema.Validate(decodeTOMLAsJSON(t, tc.src)); err != nil {
 				t.Fatalf("%s failed published schema: %v", tc.name, err)
 			}
-			if _, err := authorization.Parse([]byte(tc.src)); err != nil {
+			parsed, err := authorization.Parse([]byte(tc.src))
+			if err != nil {
 				t.Fatalf("%s failed authorization.Parse: %v", tc.name, err)
+			}
+			if tc.name == "float-status-code-200.0" {
+				base, err := authorization.Parse([]byte(authorizationCaseFixture))
+				if err != nil {
+					t.Fatalf("Parse base: %v", err)
+				}
+				if parsed.SHA256() == base.SHA256() {
+					t.Fatalf("status_codes=[200.0] digest must preserve float representation distinct from [200]")
+				}
 			}
 		})
 	}

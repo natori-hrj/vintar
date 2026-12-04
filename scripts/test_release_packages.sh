@@ -26,7 +26,7 @@ trap 'rm -rf -- "$root"' EXIT
   tar -xzf data.tar.gz
   [[ -x usr/bin/vintar ]]
   [[ $(usr/bin/vintar version) == "Vintar v"* ]]
-  [[ -f usr/share/doc/vintar/LICENSE && -f usr/share/doc/vintar/README.md ]]
+  [[ -f usr/share/doc/vintar/LICENSE && -f usr/share/doc/vintar/hostname_tables.LICENSE && -f usr/share/doc/vintar/README.md ]]
 )
 
 for package in "${rpms[@]}"; do

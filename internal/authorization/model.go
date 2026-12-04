@@ -113,6 +113,7 @@ func (Request) String() string { return "<authorization request redacted>" }
 // Assertions holds immutable, bounded response assertions for one operation.
 type Assertions struct {
 	statusCodes           []int
+	statusCodeIsFloat     []bool
 	mediaType             string
 	hasMediaType          bool
 	requiredJSONPointers  []string
