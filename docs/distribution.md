@@ -16,7 +16,7 @@ Use an explicit tag for CI and other reproducible installations:
 
 ```sh
 curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
-  | sh -s -- -b ./bin v0.8.0
+  | sh -s -- -b ./bin v0.9.0
 ./bin/vintar version
 ```
 

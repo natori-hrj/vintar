@@ -4,7 +4,7 @@ Vintar's Go implementation inventories local OpenAPI specifications and
 produces offline review artifacts. It also includes a single-request HTTP
 inspection command and shell completion generation.
 
-**v0.7.0 was the first Go release.** The current v0.8.0 release is not a
+**v0.7.0 was the first Go release.** The current v0.9.0 release is not a
 drop-in replacement for
 [the Python v0.6.0 release](https://github.com/natori-hrj/vintar/tree/v0.6.0).
 `materialize-post-json-case` is unavailable (use `vintar sqli generate --inventory`
@@ -13,7 +13,7 @@ for reviewed POST JSON Case Schema v2 generation).
 Install the released module with Go 1.26.0 or newer:
 
 ```sh
-CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.8.0
+CGO_ENABLED=0 go install github.com/natori-hrj/vintar/cmd/vintar@v0.9.0
 ```
 
 Vintar publishes checksum-verified binaries using the same GitHub Release
@@ -21,7 +21,7 @@ pattern as Trivy. Install the current release without a Go toolchain with:
 
 ```sh
 curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
-  | sh -s -- -b ./bin v0.8.0
+  | sh -s -- -b ./bin v0.9.0
 ```
 
 Use an explicit tag in automation. See the [distribution guide](docs/distribution.md)
@@ -51,7 +51,7 @@ vintar version
 vintar --help
 ```
 
-`vintar version` reports `Vintar v0.8.0`. To identify
+`vintar version` reports `Vintar v0.9.0`. To identify
 the actual checkout used for a build, see the
 [distribution guide](docs/distribution.md).
 

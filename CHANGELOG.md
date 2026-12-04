@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.9.0] - 2026-12-04
 
 - Port Authorization Case v1 (`schemas/authorization-case-v1.schema.json`) and
   Authorization Execution Policy v1
