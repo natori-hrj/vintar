@@ -123,6 +123,18 @@ func TestEvaluateResponseTable(t *testing.T) {
 	}
 	deny302500Op := deny302500Case.Operations()[1]
 
+	// Positive control declaring status_codes = [200, 401] must still fail on 401.
+	posCtrl401Case, err := authorization.Parse([]byte(strings.Replace(
+		validCaseTOML,
+		"status_codes = [200]",
+		"status_codes = [200, 401]",
+		1,
+	)))
+	if err != nil {
+		t.Fatalf("Parse posCtrl401Case: %v", err)
+	}
+	posCtrl401Op := posCtrl401Case.Operations()[0]
+
 	// Deny with nested forbidden pointer /items/id to test unevaluable pointer on array/scalar.
 	nestedForbCase, err := authorization.Parse([]byte(strings.Replace(
 		validCaseTOML,
@@ -340,12 +352,28 @@ func TestEvaluateResponseTable(t *testing.T) {
 			want:         authorization.ReasonAssertionNotEvaluable,
 		},
 		{
+			name:         "positive control declaring 401 still fails with authentication_rejected on 401",
+			op:           posCtrl401Op,
+			status:       401,
+			contentTypes: []string{"application/json"},
+			body:         []byte(`{"document":{"id":1}}`),
+			want:         authorization.ReasonAuthenticationRejected,
+		},
+		{
 			name:         "explicitly allowed empty body may omit Content-Type",
 			op:           emptyDenyOp,
 			status:       403,
 			contentTypes: nil,
 			body:         nil,
 			want:         authorization.ReasonDeclaredDenyObservedDenial,
+		},
+		{
+			name:         "allow_empty_body deny with non-empty body and no pointers is assertion_not_evaluable",
+			op:           emptyDenyOp,
+			status:       403,
+			contentTypes: []string{"application/json"},
+			body:         []byte(`{"document":1}`),
+			want:         authorization.ReasonAssertionNotEvaluable,
 		},
 		{
 			name:         "explicitly allowed empty body with wrong Content-Type fails media_type_mismatch",

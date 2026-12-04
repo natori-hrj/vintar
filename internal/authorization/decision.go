@@ -187,6 +187,7 @@ func (RunResult) String() string {
 func EvaluateResponse(op Operation, status int, contentTypes []string, body []byte) Reason {
 	// 3xx redirects, 429 rate limits, and 5xx server errors are always
 	// inconclusive regardless of declared status_codes.
+	// A positive control rejected with 401 never proves authentication succeeded.
 	switch {
 	case status >= 300 && status <= 399:
 		return ReasonRedirectObserved
@@ -194,6 +195,8 @@ func EvaluateResponse(op Operation, status int, contentTypes []string, body []by
 		return ReasonRateLimited
 	case status >= 500 && status <= 599:
 		return ReasonServerError
+	case op.Control() == ControlPositive && status == 401:
+		return ReasonAuthenticationRejected
 	}
 
 	assertions := op.Assertions()
@@ -264,7 +267,9 @@ func evaluateBodyAssertions(expected Expectation, body []byte, contentTypes []st
 		if expected == ExpectAllow {
 			return ReasonDeclaredAllowObservedSuccess
 		}
-		return ReasonDeclaredDenyObservedDenial
+		// Body is non-empty and no pointer assertions exist to confirm absence
+		// of protected fields.
+		return ReasonAssertionNotEvaluable
 	}
 
 	parsed, err := strictjson.Parse(body)

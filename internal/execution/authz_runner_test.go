@@ -15,6 +15,10 @@ import (
 )
 
 func buildRunnerCaseAndPolicy(t *testing.T, origin string, maxRespSize int64, timeoutSec float64) (authorization.Case, *execution.AuthorizationPolicy) {
+	return buildRunnerCaseAndPolicyWithRate(t, origin, maxRespSize, timeoutSec, 10.0)
+}
+
+func buildRunnerCaseAndPolicyWithRate(t *testing.T, origin string, maxRespSize int64, timeoutSec float64, rate float64) (authorization.Case, *execution.AuthorizationPolicy) {
 	t.Helper()
 	// Deliberately list tenant-a-deny BEFORE tenant-a-control in TOML to prove
 	// the runner sorts positive controls ahead of deny cells per identity.
@@ -136,7 +140,7 @@ allow_empty_body = true
 		},
 		"limits": map[string]any{
 			"max_requests":            10,
-			"max_requests_per_second": 10.0,
+			"max_requests_per_second": rate,
 			"max_timeout_seconds":     timeoutSec,
 			"max_response_size":       maxRespSize,
 		},
@@ -294,7 +298,6 @@ func TestRunAuthorizationCaseViolationsAndInconclusiveScenarios(t *testing.T) {
 		name        string
 		maxRespSize int64
 		timeoutSec  float64
-		deadline    time.Duration
 		denyHandler func(w http.ResponseWriter, r *http.Request)
 		wantVerdict authorization.Verdict
 		wantReason  authorization.Reason
@@ -454,13 +457,9 @@ func TestRunAuthorizationCaseViolationsAndInconclusiveScenarios(t *testing.T) {
 			defer srv.Close()
 
 			c, p := buildRunnerCaseAndPolicy(t, srv.URL, tc.maxRespSize, tc.timeoutSec)
-			var opts []execution.AuthorizationClientOptions
-			if tc.deadline > 0 {
-				opts = append(opts, execution.AuthorizationClientOptions{Deadline: tc.deadline})
-			}
 			res, err := execution.RunAuthorizationCase(t.Context(), c, p, time.Now().UTC(), func(string) (string, bool) {
 				return "valid-token", true
-			}, opts...)
+			})
 			if err != nil {
 				t.Fatalf("RunAuthorizationCase: %v", err)
 			}
@@ -470,5 +469,62 @@ func TestRunAuthorizationCaseViolationsAndInconclusiveScenarios(t *testing.T) {
 				t.Fatalf("tenant-a-deny = (%v, %v); want (%v, %v)", got.Verdict(), got.Reason(), tc.wantVerdict, tc.wantReason)
 			}
 		})
+	}
+}
+
+func TestRunAuthorizationCaseDeadlinePropagation(t *testing.T) {
+	var mu sync.Mutex
+	var paths []string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		paths = append(paths, r.URL.Path)
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/health":
+			w.WriteHeader(http.StatusOK)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"document":{"ok":true}}`))
+		}
+	}))
+	defer srv.Close()
+
+	// Rate 2 req/s (500ms interval) with a 150ms batch deadline guarantees the
+	// first operation (public-control) completes and the second operation hits
+	// the shared batch deadline before any further HTTP request is sent.
+	c, p := buildRunnerCaseAndPolicyWithRate(t, srv.URL, 4096, 5.0, 2.0)
+	res, err := execution.RunAuthorizationCase(
+		t.Context(),
+		c,
+		p,
+		time.Now().UTC(),
+		func(string) (string, bool) { return "valid-token", true },
+		execution.AuthorizationClientOptions{Deadline: 150 * time.Millisecond},
+	)
+	if err != nil {
+		t.Fatalf("RunAuthorizationCase: %v", err)
+	}
+
+	mu.Lock()
+	sentPaths := append([]string(nil), paths...)
+	mu.Unlock()
+	if len(sentPaths) != 1 || sentPaths[0] != "/health" {
+		t.Fatalf("sent paths = %v; want [/health] only", sentPaths)
+	}
+	if res.RequestsUsed() != 1 {
+		t.Fatalf("RequestsUsed = %d; want 1", res.RequestsUsed())
+	}
+
+	byID := resultsByOpID(res)
+	if pub := byID["public-control"]; pub.Verdict() != authorization.VerdictConforms || pub.Reason() != authorization.ReasonDeclaredAllowObservedSuccess {
+		t.Fatalf("public-control = (%v, %v); want (conforms, declared_allow_observed_success)", pub.Verdict(), pub.Reason())
+	}
+	for _, opID := range []string{"tenant-a-control", "tenant-a-allow-extra", "tenant-a-deny"} {
+		got := byID[opID]
+		if got.Verdict() != authorization.VerdictInconclusive || got.Reason() != authorization.ReasonExecutionDeadlineExceeded {
+			t.Fatalf("%s = (%v, %v); want (inconclusive, execution_deadline_exceeded)", opID, got.Verdict(), got.Reason())
+		}
 	}
 }
