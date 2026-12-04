@@ -645,6 +645,66 @@ func TestParseAuthorizationReportRejectsSemanticMutations(t *testing.T) {
 			t.Fatal("ParseAuthorizationReport accepted deny violation preceding failed positive control")
 		}
 	})
+	t.Run("expected allow operation cannot report authentication_rejected", func(t *testing.T) {
+		raw := mutate(t, func(d map[string]any) {
+			d["status"] = "inconclusive"
+			d["exit_code"] = 3
+			d["counts"] = map[string]any{"pass": 0, "fail": 0, "inconclusive": 1, "not_run": 0}
+			c := d["cases"].([]any)[0].(map[string]any)
+			c["status"] = "inconclusive"
+			c["counts"] = map[string]any{"conforms": 2, "violation": 0, "inconclusive": 1}
+			op := c["operations"].([]any)[1].(map[string]any)
+			op["expected"] = "allow"
+			op["verdict"] = "inconclusive"
+			op["reason_code"] = "authentication_rejected"
+		})
+		if _, err := ParseAuthorizationReport(raw); err == nil {
+			t.Fatal("ParseAuthorizationReport accepted authentication_rejected on expected=allow operation")
+		}
+	})
+	t.Run("case with more than 32 distinct identities is rejected", func(t *testing.T) {
+		raw := mutate(t, func(d map[string]any) {
+			ops := make([]any, 0, 33)
+			for i := range 33 {
+				ops = append(ops, map[string]any{
+					"operation_id":  fmt.Sprintf("op-%02d", i),
+					"identity_id":   fmt.Sprintf("id-%02d", i),
+					"resource_id":   "health",
+					"control":       "positive",
+					"expected":      "allow",
+					"verdict":       "conforms",
+					"reason_code":   "declared_allow_observed_success",
+					"assertion_ids": []string{"allow_empty_body", "positive_control", "status_code"},
+				})
+			}
+			d["requests_used"] = 33
+			c := d["cases"].([]any)[0].(map[string]any)
+			c["requests_used"] = 33
+			c["counts"] = map[string]any{"conforms": 33, "violation": 0, "inconclusive": 0}
+			c["operations"] = ops
+		})
+		if _, err := ParseAuthorizationReport(raw); err == nil {
+			t.Fatal("ParseAuthorizationReport accepted case with 33 distinct identities")
+		}
+	})
+	t.Run("allow operation with allow_empty_body and no pointers cannot report assertion_not_evaluable", func(t *testing.T) {
+		raw := mutate(t, func(d map[string]any) {
+			d["status"] = "inconclusive"
+			d["exit_code"] = 3
+			d["counts"] = map[string]any{"pass": 0, "fail": 0, "inconclusive": 1, "not_run": 0}
+			c := d["cases"].([]any)[0].(map[string]any)
+			c["status"] = "inconclusive"
+			c["counts"] = map[string]any{"conforms": 2, "violation": 0, "inconclusive": 1}
+			op := c["operations"].([]any)[1].(map[string]any)
+			op["expected"] = "allow"
+			op["verdict"] = "inconclusive"
+			op["reason_code"] = "assertion_not_evaluable"
+			op["assertion_ids"] = []string{"allow_empty_body", "media_type", "status_code"}
+		})
+		if _, err := ParseAuthorizationReport(raw); err == nil {
+			t.Fatal("ParseAuthorizationReport accepted assertion_not_evaluable on allow with allow_empty_body and no pointers")
+		}
+	})
 	t.Run("deny without forbidden_json_pointers cannot report response_parse_failed", func(t *testing.T) {
 		raw := mutate(t, func(d map[string]any) {
 			d["status"] = "inconclusive"

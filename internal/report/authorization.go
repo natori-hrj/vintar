@@ -14,6 +14,7 @@ import (
 const (
 	AuthorizationReportVersion = 1
 	AuthorizationReportType    = "authorization_regression"
+	maxAuthzIdentities         = 32
 	maxAuthzOperations         = 128
 	maxAuthzAssertionIDs       = 6
 	maxAuthzReportBytes        = 1 << 20
@@ -379,6 +380,9 @@ func validateAuthorizationCase(c AuthorizationCaseResult) error {
 		}
 	}
 
+	if len(identities) > maxAuthzIdentities {
+		return errAuthzReportInvalid
+	}
 	for id := range identities {
 		if !hasPositiveControl[id] {
 			return errAuthzReportInvalid
@@ -460,7 +464,8 @@ func validReasonForExpectation(expected authorization.Expectation, reason author
 		return expected == authorization.ExpectAllow
 	case authorization.ReasonDeclaredDenyObservedDenial,
 		authorization.ReasonDeclaredDenyObservedSuccess,
-		authorization.ReasonProtectedMarkerPresent:
+		authorization.ReasonProtectedMarkerPresent,
+		authorization.ReasonAuthenticationRejected:
 		return expected == authorization.ExpectDeny
 	default:
 		return true
@@ -530,6 +535,13 @@ func validAuthzAssertionIDs(control authorization.ControlKind, expected authoriz
 		}
 	case authorization.ReasonAllowAssertionMismatch:
 		if !seen[authorization.AssertionRequiredJSONPointers] && !seen[authorization.AssertionForbiddenJSONPointers] {
+			return false
+		}
+	case authorization.ReasonAssertionNotEvaluable:
+		if expected == authorization.ExpectAllow &&
+			seen[authorization.AssertionAllowEmptyBody] &&
+			!seen[authorization.AssertionRequiredJSONPointers] &&
+			!seen[authorization.AssertionForbiddenJSONPointers] {
 			return false
 		}
 	}
