@@ -29,6 +29,10 @@ func TestRunFailuresAreClassifiedAndRedacted(t *testing.T) {
 		{"exclusive output modes", []string{"discover", "-spec", secret, "-output", "out.json", "-drafts-dir", "drafts"}, "usage"},
 		{"missing verify authorization", []string{"verify", "-cases", secret, "-observations", "saved.json"}, "usage"},
 		{"missing active authorization", []string{"sqli", "verify", "--cases", secret}, "usage"},
+		{"missing authz subcommand", []string{"authz"}, "usage"},
+		{"unknown authz subcommand", []string{"authz", secret}, "usage"},
+		{"missing authz authorization", []string{"authz", "verify", "--cases", secret}, "usage"},
+		{"missing authz cases", []string{"authz", "verify", "--authorized"}, "usage"},
 		{"missing sqli subcommand", []string{"sqli"}, "usage"},
 		{"unknown sqli subcommand", []string{"sqli", secret}, "usage"},
 		{"missing sqli generate flags", []string{"sqli", "generate", "--spec", secret}, "usage"},
@@ -108,7 +112,7 @@ func TestCompletionWritesOnlyStdout(t *testing.T) {
 			code := Run(t.Context(), []string{"completion", shell}, &out, &stderr)
 			if code != 0 || stderr.Len() != 0 || !strings.Contains(out.String(), "discover") ||
 				strings.Contains(out.String(), "_VINTAR_COMPLETE") || !strings.Contains(out.String(), "materialize-case") ||
-				!strings.Contains(out.String(), "sqli") || !strings.Contains(out.String(), "generate") || !strings.Contains(out.String(), "verify") {
+				!strings.Contains(out.String(), "sqli") || !strings.Contains(out.String(), "authz") || !strings.Contains(out.String(), "generate") || !strings.Contains(out.String(), "verify") {
 				t.Fatalf("exit=%d stdout=%q stderr=%q", code, &out, &stderr)
 			}
 			if (shell == "powershell" || shell == "pwsh") &&

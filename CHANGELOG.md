@@ -1,5 +1,23 @@
 # Changelog
 
+## [Unreleased]
+
+- Port Authorization Case v1 (`schemas/authorization-case-v1.schema.json`) and
+  Authorization Execution Policy v1
+  (`schemas/authorization-execution-policy-v1.schema.json`) offline contracts,
+  symlink-safe TOML loading (`internal/authorization/caseio`), and secret-free
+  preflight binding to Go.
+- Add isolated per-identity HTTP execution contexts (separate transport, cookie
+  jar, and connection pool per identity with shared governor limits and
+  no-proxy/no-redirect/no-retry guarantees) and the sequential GET authorization
+  runner with 21 closed reason codes and positive-control gating.
+- Define Authorization Report v1 (`schemas/authorization-report-v1.schema.json`)
+  with closed objects, strict parsing, and semantic validation rejecting bodies,
+  headers, URLs, digests, credentials, and cross-family SQLi fields.
+- Add the `vintar authz verify` CLI entry point, shell completion for bash, zsh,
+  fish, and PowerShell, multi-category loopback E2E acceptance tests, and
+  updated CI and contract documentation.
+
 ## [0.8.0] - 2026-12-02
 
 - Define the GET/query Case Schema v2 generation contract and versioned

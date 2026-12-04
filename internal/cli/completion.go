@@ -24,6 +24,8 @@ func runCompletion(i invocation, args []string) int {
         choices=send
     elif (( COMP_CWORD == 2 )) && [[ ${COMP_WORDS[1]} == sqli ]]; then
         choices="generate verify"
+    elif (( COMP_CWORD == 2 )) && [[ ${COMP_WORDS[1]} == authz ]]; then
+        choices=verify
     elif (( COMP_CWORD != 1 )); then
         return
     fi
@@ -39,6 +41,8 @@ complete -o default -F _vintar_complete vintar
         compadd -- send
     elif (( CURRENT == 3 )) && [[ $words[2] == sqli ]]; then
         compadd -- generate verify
+    elif (( CURRENT == 3 )) && [[ $words[2] == authz ]]; then
+        compadd -- verify
     else
         _files
     fi
@@ -49,6 +53,7 @@ compdef _vintar_complete vintar
 		script = fmt.Sprintf(`complete -c vintar -n '__fish_use_subcommand' -a '%s'
 complete -c vintar -n '__fish_seen_subcommand_from http' -a send
 complete -c vintar -n '__fish_seen_subcommand_from sqli; and not __fish_seen_subcommand_from generate verify' -a 'generate verify'
+complete -c vintar -n '__fish_seen_subcommand_from authz; and not __fish_seen_subcommand_from verify' -a verify
 `, words)
 	case "powershell", "pwsh":
 		script = fmt.Sprintf(`Register-ArgumentCompleter -Native -CommandName vintar -ScriptBlock {
@@ -61,6 +66,8 @@ complete -c vintar -n '__fish_seen_subcommand_from sqli; and not __fish_seen_sub
             $choices = @('send')
         } elseif ($words[1].Extent.Text -eq 'sqli') {
             $choices = @('generate', 'verify')
+        } elseif ($words[1].Extent.Text -eq 'authz') {
+            $choices = @('verify')
         } else {
             return
         }

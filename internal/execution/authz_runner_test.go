@@ -528,3 +528,40 @@ func TestRunAuthorizationCaseDeadlinePropagation(t *testing.T) {
 		}
 	}
 }
+
+func TestRunAuthorizationBatchValidatesDefaultHeadersBeforeCredentialLookup(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	c, p := buildRunnerCaseAndPolicy(t, srv.URL, 4096, 5.0)
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+	}{
+		{"invalid header syntax", map[string]string{"Bad Header": "value"}},
+		{"reserved header", map[string]string{"Authorization": "Bearer override"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lookupCalls := 0
+			_, err := execution.RunAuthorizationBatch(
+				t.Context(),
+				[]authorization.Case{c},
+				p,
+				time.Now().UTC(),
+				func(string) (string, bool) {
+					lookupCalls++
+					return "valid-token", true
+				},
+				execution.AuthorizationClientOptions{DefaultHeaders: tc.headers},
+			)
+			if err == nil {
+				t.Fatalf("RunAuthorizationBatch accepted %s", tc.name)
+			}
+			if lookupCalls != 0 {
+				t.Fatalf("credential lookup called %d times before header validation; want 0", lookupCalls)
+			}
+		})
+	}
+}

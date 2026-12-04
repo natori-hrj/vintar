@@ -97,7 +97,7 @@ func checkProductImports(t *testing.T, path string, imports, deps []string) {
 		"cmd/vintar":                    {"internal/cli"},
 		"internal/authorization":        {"internal/httpurl", "internal/strictjson"},
 		"internal/authorization/caseio": {"internal/authorization", "internal/localfs"},
-		"internal/cli":                  {"internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
+		"internal/cli":                  {"internal/authorization", "internal/authorization/caseio", "internal/casefile", "internal/decision", "internal/discovery", "internal/execution", "internal/localfs", "internal/report", "internal/strictjson"},
 		"internal/casefile":             {"internal/httpurl", "internal/localfs", "internal/strictjson"},
 		"internal/decision":             nil,
 		"internal/discovery":            {"internal/httpurl", "internal/sqliprofile", "internal/strictjson"},
