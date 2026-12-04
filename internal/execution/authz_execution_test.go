@@ -526,6 +526,7 @@ func TestAuthorizationExecutionRejectsHeaderCollisionsInDefaultsAndRequests(t *t
 	// 1. Client default headers colliding with run-wide reserved headers fail BEFORE credential lookup.
 	for _, badDefaults := range []map[string]string{
 		{"Authorization": "Bearer forged"},
+		{"Proxy-Authorization": "Basic Zm9yZ2Vk"},
 		{"Host": "127.0.0.1"},
 		{"Cookie": "sid=forged"},
 		{"x-tenant-key": "forged-other-identity-header"},
@@ -556,6 +557,7 @@ func TestAuthorizationExecutionRejectsHeaderCollisionsInDefaultsAndRequests(t *t
 	ctxPub, _ := exec.Identity("public-user")
 	for _, badReqHeaders := range []map[string]string{
 		{"Authorization": "Bearer forged"},
+		{"Proxy-Authorization": "Basic Zm9yZ2Vk"},
 		{"Host": "127.0.0.1"},
 		{"Cookie": "sid=forged"},
 		{"X-Tenant-Key": "forged-provider-header"},
@@ -946,5 +948,29 @@ func TestAuthorizationExecutionPlanMutationDoesNotAffectExecution(t *testing.T) 
 	}
 	if _, err := freshPub.Send(t.Context(), execution.AuthorizationRequest{Method: authorization.MethodGET, URL: srv.URL + "/health"}); err != nil {
 		t.Fatalf("send on fresh Identity() after mutation failed: %v", err)
+	}
+}
+
+func TestAuthorizationExecutionRejectsUnsupportedContentEncoding(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Encoding", "br")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("compressed-bytes-not-plain-json"))
+	}))
+	defer srv.Close()
+
+	c, p := buildMultiIdentityCaseAndPolicy(t, srv.URL, 10, 10.0, 5.0, 64)
+	exec, err := execution.NewAuthorizationExecution(c, p, time.Now().UTC(), func(string) (string, bool) {
+		return "tok", true
+	})
+	if err != nil {
+		t.Fatalf("NewAuthorizationExecution: %v", err)
+	}
+	defer exec.Close()
+
+	ctxA, _ := exec.Identity("tenant-a")
+	if _, err := ctxA.Send(t.Context(), execution.AuthorizationRequest{Method: authorization.MethodGET, URL: srv.URL + "/documents/a"}); err == nil {
+		t.Fatal("expected error for unsupported Content-Encoding: br, got nil")
 	}
 }

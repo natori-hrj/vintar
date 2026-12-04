@@ -365,9 +365,10 @@ func PreflightAuthorizationCase(
 	plannedDuration := time.Duration(math.Ceil(plannedSeconds * float64(time.Second)))
 
 	reservedSet := map[string]struct{}{
-		"authorization": {},
-		"cookie":        {},
-		"host":          {},
+		"authorization":       {},
+		"cookie":              {},
+		"host":                {},
+		"proxy-authorization": {},
 	}
 	identityPlans := make([]AuthorizationIdentityPlan, 0, len(caseIdentities))
 	for _, ci := range caseIdentities {

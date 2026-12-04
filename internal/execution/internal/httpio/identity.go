@@ -189,12 +189,14 @@ func readBoundedBody(ctx context.Context, reply *http.Response, limit int64) ([]
 	for i := len(encodings) - 1; i >= 0; i-- {
 		var openDecoder func(io.Reader) (io.ReadCloser, error)
 		switch strings.ToLower(strings.TrimSpace(encodings[i])) {
+		case "", "identity":
+			continue
 		case "gzip":
 			openDecoder = func(r io.Reader) (io.ReadCloser, error) { return newGzipReader(r) }
 		case "deflate":
 			openDecoder = newDeflateReader
 		default:
-			continue
+			return nil, false, errors.New("unsupported HTTP response content encoding")
 		}
 		decoded, err := openDecoder(reader)
 		if err == io.EOF {
