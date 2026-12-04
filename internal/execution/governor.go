@@ -14,6 +14,8 @@ var (
 	ErrBatchDeadline = errors.New("execution batch deadline exceeded")
 	// ErrRequestTimeout identifies the governor's per-request timeout.
 	ErrRequestTimeout = errors.New("execution request timeout")
+	// ErrBudgetExhausted identifies a stopped governor or exhausted shared request budget.
+	ErrBudgetExhausted = errors.New("execution is stopped or request budget is exhausted")
 )
 
 func governedContextError(err, deadlineKind error) error {
@@ -36,10 +38,14 @@ type Governor struct {
 }
 
 func NewGovernor(limits PolicyLimits) (*Governor, error) {
+	return newGovernorWithMaxDeadline(limits, 120*time.Second)
+}
+
+func newGovernorWithMaxDeadline(limits PolicyLimits, maxDeadline time.Duration) (*Governor, error) {
 	if limits.MaxRequests < 1 || limits.MaxRequests > 768 ||
 		math.IsNaN(limits.Rate) || limits.Rate < 0.1 || limits.Rate > 10 ||
 		limits.Timeout < 100*time.Millisecond || limits.Timeout > 60*time.Second ||
-		limits.Deadline < 100*time.Millisecond || limits.Deadline > 120*time.Second ||
+		limits.Deadline < 100*time.Millisecond || limits.Deadline > maxDeadline ||
 		limits.MaxResponseSize < 1 || limits.MaxResponseSize > 1<<20 {
 		return nil, errors.New("invalid execution limits")
 	}
@@ -72,6 +78,10 @@ func (p *RuntimePolicy) Governor(requested PolicyLimits) (*Governor, error) {
 // The operation must honor both. A true stop result or a failed operation
 // prevents subsequent calls from starting work.
 func (g *Governor) Run(ctx context.Context, work func(context.Context, int64) (stop bool, err error)) error {
+	return g.run(ctx, work, true)
+}
+
+func (g *Governor) run(ctx context.Context, work func(context.Context, int64) (stop bool, err error), stopOnRequestFailure bool) error {
 	if g == nil || g.queue == nil || ctx == nil || work == nil {
 		return errors.New("invalid execution request")
 	}
@@ -87,7 +97,7 @@ func (g *Governor) Run(ctx context.Context, work func(context.Context, int64) (s
 		return governedContextError(err, ErrBatchDeadline)
 	}
 	if g.stopped || g.remaining == 0 {
-		return errors.New("execution is stopped or request budget is exhausted")
+		return ErrBudgetExhausted
 	}
 	if delay := time.Until(g.nextStart); delay > 0 {
 		timer := time.NewTimer(delay)
@@ -109,14 +119,20 @@ func (g *Governor) Run(ctx context.Context, work func(context.Context, int64) (s
 	g.nextStart = time.Now().Add(g.interval)
 	stop, err := work(request, g.limits.MaxResponseSize)
 	if contextErr := request.Err(); contextErr != nil {
-		g.stopped = true
 		deadlineKind := ErrBatchDeadline
 		if requestDeadline.Before(batchDeadline) {
 			deadlineKind = ErrRequestTimeout
 		}
+		if stopOnRequestFailure || deadlineKind == ErrBatchDeadline || errors.Is(contextErr, context.Canceled) {
+			g.stopped = true
+		}
 		return governedContextError(contextErr, deadlineKind)
 	}
-	g.stopped = stop || err != nil
+	if stopOnRequestFailure {
+		g.stopped = stop || err != nil
+	} else {
+		g.stopped = stop
+	}
 	if err != nil {
 		return errors.New("execution operation failed")
 	}

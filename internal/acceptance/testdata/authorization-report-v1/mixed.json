@@ -1,0 +1,197 @@
+{
+  "cases": [
+    {
+      "case_id": "case-pass",
+      "counts": {
+        "conforms": 3,
+        "inconclusive": 0,
+        "violation": 0
+      },
+      "operations": [
+        {
+          "assertion_ids": [
+            "media_type",
+            "positive_control",
+            "required_json_pointers",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "own-document",
+          "verdict": "conforms"
+        },
+        {
+          "assertion_ids": [
+            "forbidden_json_pointers",
+            "media_type",
+            "status_code"
+          ],
+          "control": "negative",
+          "expected": "deny",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-deny",
+          "reason_code": "declared_deny_observed_denial",
+          "resource_id": "other-document",
+          "verdict": "conforms"
+        },
+        {
+          "assertion_ids": [
+            "allow_empty_body",
+            "positive_control",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "public-user",
+          "operation_id": "public-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "health",
+          "verdict": "conforms"
+        }
+      ],
+      "requests_used": 3,
+      "status": "pass"
+    },
+    {
+      "case_id": "case-fail",
+      "counts": {
+        "conforms": 2,
+        "inconclusive": 0,
+        "violation": 1
+      },
+      "operations": [
+        {
+          "assertion_ids": [
+            "media_type",
+            "positive_control",
+            "required_json_pointers",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "own-document",
+          "verdict": "conforms"
+        },
+        {
+          "assertion_ids": [
+            "forbidden_json_pointers",
+            "media_type",
+            "status_code"
+          ],
+          "control": "negative",
+          "expected": "deny",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-deny",
+          "reason_code": "protected_marker_present",
+          "resource_id": "other-document",
+          "verdict": "violation"
+        },
+        {
+          "assertion_ids": [
+            "allow_empty_body",
+            "positive_control",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "public-user",
+          "operation_id": "public-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "health",
+          "verdict": "conforms"
+        }
+      ],
+      "requests_used": 3,
+      "status": "fail"
+    },
+    {
+      "case_id": "case-inconclusive",
+      "counts": {
+        "conforms": 2,
+        "inconclusive": 1,
+        "violation": 0
+      },
+      "operations": [
+        {
+          "assertion_ids": [
+            "media_type",
+            "positive_control",
+            "required_json_pointers",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "own-document",
+          "verdict": "conforms"
+        },
+        {
+          "assertion_ids": [
+            "forbidden_json_pointers",
+            "media_type",
+            "status_code"
+          ],
+          "control": "negative",
+          "expected": "deny",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-deny",
+          "reason_code": "media_type_mismatch",
+          "resource_id": "other-document",
+          "verdict": "inconclusive"
+        },
+        {
+          "assertion_ids": [
+            "allow_empty_body",
+            "positive_control",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "public-user",
+          "operation_id": "public-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "health",
+          "verdict": "conforms"
+        }
+      ],
+      "requests_used": 3,
+      "status": "inconclusive"
+    }
+  ],
+  "complete": false,
+  "counts": {
+    "fail": 1,
+    "inconclusive": 1,
+    "not_run": 1,
+    "pass": 1
+  },
+  "executed_case_ids": [
+    "case-pass",
+    "case-fail",
+    "case-inconclusive"
+  ],
+  "executed_count": 3,
+  "exit_code": 1,
+  "not_run_case_ids": [
+    "case-not-run"
+  ],
+  "planned_case_ids": [
+    "case-pass",
+    "case-fail",
+    "case-inconclusive",
+    "case-not-run"
+  ],
+  "planned_count": 4,
+  "report_type": "authorization_regression",
+  "requests_used": 9,
+  "schema_version": 1,
+  "status": "fail"
+}

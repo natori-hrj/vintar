@@ -17,7 +17,7 @@ Download and verify a Vintar release binary. The install directory defaults
 to ./bin. The tag defaults to the latest GitHub release.
 
 Examples:
-  $0 -b /usr/local/bin v0.8.0
+  $0 -b /usr/local/bin v0.9.0
   $0 -b ./bin latest
 EOF
   exit 2
@@ -119,7 +119,7 @@ mkdir "$tmpdir/extract"
 case "$format" in
   tar.gz)
     tar -tzf "$tmpdir/$archive" | while IFS= read -r member; do
-      case "$member" in vintar|README.md|LICENSE) ;; *) exit 1 ;; esac
+      case "$member" in vintar|README.md|LICENSE|licenses/hostname_tables.LICENSE) ;; *) exit 1 ;; esac
     done || die 'archive contains an unexpected path'
     tar -tvzf "$tmpdir/$archive" | awk '$1 !~ /^-/ { exit 1 }' || die 'archive contains a non-regular entry'
     tar --no-same-owner --no-same-permissions -xzf "$tmpdir/$archive" -C "$tmpdir/extract"
@@ -127,7 +127,7 @@ case "$format" in
   zip)
     command -v unzip >/dev/null 2>&1 || die 'unzip is required for Windows archives'
     unzip -Z1 "$tmpdir/$archive" | while IFS= read -r member; do
-      case "$member" in vintar.exe|README.md|LICENSE) ;; *) exit 1 ;; esac
+      case "$member" in vintar.exe|README.md|LICENSE|licenses/hostname_tables.LICENSE) ;; *) exit 1 ;; esac
     done || die 'archive contains an unexpected path'
     unzip -q "$tmpdir/$archive" -d "$tmpdir/extract"
     ;;

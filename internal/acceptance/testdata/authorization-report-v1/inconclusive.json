@@ -1,0 +1,80 @@
+{
+  "cases": [
+    {
+      "case_id": "tenant-document-read",
+      "counts": {
+        "conforms": 1,
+        "inconclusive": 2,
+        "violation": 0
+      },
+      "operations": [
+        {
+          "assertion_ids": [
+            "media_type",
+            "positive_control",
+            "required_json_pointers",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-control",
+          "reason_code": "positive_control_failed",
+          "resource_id": "own-document",
+          "verdict": "inconclusive"
+        },
+        {
+          "assertion_ids": [
+            "forbidden_json_pointers",
+            "media_type",
+            "status_code"
+          ],
+          "control": "negative",
+          "expected": "deny",
+          "identity_id": "tenant-a-reader",
+          "operation_id": "tenant-a-deny",
+          "reason_code": "positive_control_failed",
+          "resource_id": "other-document",
+          "verdict": "inconclusive"
+        },
+        {
+          "assertion_ids": [
+            "allow_empty_body",
+            "positive_control",
+            "status_code"
+          ],
+          "control": "positive",
+          "expected": "allow",
+          "identity_id": "public-user",
+          "operation_id": "public-control",
+          "reason_code": "declared_allow_observed_success",
+          "resource_id": "health",
+          "verdict": "conforms"
+        }
+      ],
+      "requests_used": 2,
+      "status": "inconclusive"
+    }
+  ],
+  "complete": true,
+  "counts": {
+    "fail": 0,
+    "inconclusive": 1,
+    "not_run": 0,
+    "pass": 0
+  },
+  "executed_case_ids": [
+    "tenant-document-read"
+  ],
+  "executed_count": 1,
+  "exit_code": 3,
+  "not_run_case_ids": [],
+  "planned_case_ids": [
+    "tenant-document-read"
+  ],
+  "planned_count": 1,
+  "report_type": "authorization_regression",
+  "requests_used": 2,
+  "schema_version": 1,
+  "status": "inconclusive"
+}

@@ -40,6 +40,9 @@ archives:
     files:
       - README.md
       - LICENSE
+      - src: internal/authorization/hostname_tables.LICENSE
+        dst: licenses
+        strip_parent: true
     format_overrides:
       - goos: windows
         formats: [zip]
@@ -70,6 +73,8 @@ nfpms:
     contents:
       - src: LICENSE
         dst: /usr/share/doc/vintar/LICENSE
+      - src: internal/authorization/hostname_tables.LICENSE
+        dst: /usr/share/doc/vintar/hostname_tables.LICENSE
       - src: README.md
         dst: /usr/share/doc/vintar/README.md
 
@@ -78,6 +83,9 @@ dockers_v2:
     images:
       - ghcr.io/natori-hrj/vintar
     dockerfile: Dockerfile
+    extra_files:
+      - LICENSE
+      - internal/authorization/hostname_tables.LICENSE
     tags:
       - "v{{ .Version }}"
       - "v{{ .Major }}.{{ .Minor }}"

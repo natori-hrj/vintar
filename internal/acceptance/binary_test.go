@@ -227,7 +227,7 @@ func TestProductBinary(t *testing.T) {
 
 	t.Run("version", func(t *testing.T) {
 		got := runProduct(t, binary, t.TempDir(), "version")
-		want := invocation{stdout: "Vintar v0.8.0\n"}
+		want := invocation{stdout: "Vintar v0.9.0\n"}
 		if got != want {
 			t.Fatalf("version: got %+v; want %+v", got, want)
 		}
