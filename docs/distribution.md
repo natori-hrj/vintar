@@ -12,10 +12,11 @@ archive and checksum manifest from GitHub Releases, verifies SHA-256 before
 extracting, rejects unexpected archive paths, and installs only the `vintar`
 binary. Windows users should download and verify the zip manually.
 
-Use an explicit tag for CI and other reproducible installations:
+Use the same explicit tag for both the installer URL and the release argument in
+CI and other reproducible installations:
 
 ```sh
-curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
+curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/v0.9.0/contrib/install.sh \
   | sh -s -- -b ./bin v0.9.0
 ./bin/vintar version
 ```
@@ -68,6 +69,7 @@ RPM packages use the same names and verification step:
 
 ```sh
 curl -LO https://github.com/natori-hrj/vintar/releases/download/vVERSION/vintar_VERSION_Linux-64bit.rpm
+curl -LO https://github.com/natori-hrj/vintar/releases/download/vVERSION/vintar_VERSION_checksums.txt
 sha256sum -c vintar_VERSION_checksums.txt --ignore-missing
 sudo rpm -i vintar_VERSION_Linux-64bit.rpm
 ```

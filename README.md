@@ -20,11 +20,12 @@ Vintar publishes checksum-verified binaries using the same GitHub Release
 pattern as Trivy. Install the current release without a Go toolchain with:
 
 ```sh
-curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/main/contrib/install.sh \
+curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/v0.9.0/contrib/install.sh \
   | sh -s -- -b ./bin v0.9.0
 ```
 
-Use an explicit tag in automation. See the [distribution guide](docs/distribution.md)
+Use the same explicit tag for both the installer URL and the release argument in
+automation. See the [distribution guide](docs/distribution.md)
 for archive names, manual checksum and Sigstore verification, provenance, and
 the current platform validation status.
 
