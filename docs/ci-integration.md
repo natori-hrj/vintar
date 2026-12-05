@@ -146,32 +146,45 @@ Example loopback runtime policy (`runtime-policy.json`):
   HTTP `302`/`429`/`503`.
 - `130`: interrupted by signal.
 
-Capture stdout to a file and upload it with `if: always()` and a bounded
-`retention-days` value so failed and inconclusive runs remain auditable without
-indefinite retention:
+Stage stdout in a temporary file, publish `sqli-report.json` only for exit
+codes `0`, `1`, and `3`, and gate the `if: always()` upload on a step output
+with a bounded `retention-days` value so failed and inconclusive runs remain
+auditable without uploading empty or incomplete reports:
 
 ```yaml
 - name: Run SQLi regression verification against isolated loopback target
+  id: sqli_verify
   env:
     VINTAR_TARGET_ORIGIN: http://127.0.0.1:18080
     VINTAR_RUNTIME_POLICY_FILE: ci/runtime-policy.json
     VINTAR_TEST_API_KEY: ${{ secrets.VINTAR_LOOPBACK_TEST_API_KEY }}
   run: |
+    rm -f sqli-report.json sqli-report.tmp.json
+    set +e
     vintar sqli verify \
       --cases cases/items-q \
       --authorized \
       --max-requests 48 \
       --rps 2 \
       --timeout 5 \
-      --time-deadline 60 > sqli-report.json
+      --time-deadline 60 > sqli-report.tmp.json
+    status=$?
+    set -e
+    if [ "$status" -eq 0 ] || [ "$status" -eq 1 ] || [ "$status" -eq 3 ]; then
+      mv sqli-report.tmp.json sqli-report.json
+      echo "report_saved=true" >> "$GITHUB_OUTPUT"
+    else
+      rm -f sqli-report.tmp.json
+    fi
+    exit "$status"
 
 - name: Upload SQLi batch report
-  if: always()
+  if: always() && steps.sqli_verify.outputs.report_saved == 'true'
   uses: actions/upload-artifact@<pinned-commit-sha>
   with:
     name: vintar-sqli-report
     path: sqli-report.json
-    if-no-files-found: ignore
+    if-no-files-found: error
     retention-days: 14
 ```
 
