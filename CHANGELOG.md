@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.9.1] - 2026-12-05
+
+- Update the SQLi CI example in `docs/ci-integration.md` to stage stdout in a
+  temporary file, gate artifact uploads on completed exit codes (`0`, `1`, `3`),
+  and preserve verifier exit codes across all five exit paths.
+- Add the missing checksum manifest download step to the RPM installation
+  example in `docs/distribution.md`, and pin `contrib/install.sh` URLs in
+  `README.md` and `docs/distribution.md` to the explicit release tag.
+
 ## [0.9.0] - 2026-12-04
 
 - Port Authorization Case v1 (`schemas/authorization-case-v1.schema.json`) and

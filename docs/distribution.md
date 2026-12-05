@@ -16,8 +16,8 @@ Use the same explicit tag for both the installer URL and the release argument in
 CI and other reproducible installations:
 
 ```sh
-curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/v0.9.0/contrib/install.sh \
-  | sh -s -- -b ./bin v0.9.0
+curl -sfL https://raw.githubusercontent.com/natori-hrj/vintar/v0.9.1/contrib/install.sh \
+  | sh -s -- -b ./bin v0.9.1
 ./bin/vintar version
 ```
 
