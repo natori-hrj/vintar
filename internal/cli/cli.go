@@ -10,7 +10,7 @@ import (
 	"strings"
 )
 
-var version = "v0.9.0"
+var version = "v0.9.1"
 
 type failure string
 
