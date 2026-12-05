@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.9.2] - 2026-12-05
+
+- Replace `CycloneDX/gh-gomod-generate-sbom` in `.github/workflows/vintar-release.yml`
+  with a direct, SHA-256-verified `cyclonedx-gomod` `v1.12.0` download and
+  execution to avoid unauthenticated GitHub REST API rate limits during release
+  publication.
+
 ## [0.9.1] - 2026-12-05
 
 - Update the SQLi CI example in `docs/ci-integration.md` to stage stdout in a
