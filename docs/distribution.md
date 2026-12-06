@@ -42,8 +42,9 @@ Starting with v0.7.4, the release also contains amd64 and arm64 `.deb` and
 `.rpm` packages. Every binary release
 contains `vintar_VERSION_checksums.txt`, `bom.json`, and a `.sigstore.json`
 bundle for each signed GoReleaser artifact. The archives contain the binary,
-`README.md`, and `LICENSE`. Product binaries use `CGO_ENABLED=0`, `-trimpath`,
-and embedded clean VCS metadata.
+`README.md`, and `LICENSE` (and, starting with v0.9.0,
+`licenses/hostname_tables.LICENSE`). Product binaries use `CGO_ENABLED=0`,
+`-trimpath`, and embedded clean VCS metadata.
 
 ## Package-manager installation
 
@@ -124,7 +125,10 @@ archive line. On Windows, compare `Get-FileHash -Algorithm SHA256` with that
 line. The checksum detects corruption relative to the manifest; verify the
 Sigstore bundle or GitHub attestation when the release trust path matters.
 
-With Cosign installed, verify an artifact bundle against the release workflow:
+With Cosign v3 or newer installed (verified with v3.1.6), verify an artifact
+bundle against the release workflow. On Cosign v2.4.1 or newer (verified with
+v2.4.1), also pass `--new-bundle-format` because `.sigstore.json` uses Sigstore
+Bundle v0.3:
 
 ```sh
 cosign verify-blob \
