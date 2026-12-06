@@ -126,7 +126,7 @@ line. The checksum detects corruption relative to the manifest; verify the
 Sigstore bundle or GitHub attestation when the release trust path matters.
 
 With Cosign v3 or newer installed (verified with v3.1.6), verify an artifact
-bundle against the release workflow. On Cosign v2.4.0 or newer (verified with
+bundle against the release workflow. On Cosign v2.4.1 or newer (verified with
 v2.4.1), also pass `--new-bundle-format` because `.sigstore.json` uses Sigstore
 Bundle v0.3:
 

@@ -6,7 +6,22 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"go.yaml.in/yaml/v3"
 )
+
+type goreleaserConfig struct {
+	Archives []struct {
+		ID    string      `yaml:"id"`
+		Files []yaml.Node `yaml:"files"`
+	} `yaml:"archives"`
+}
+
+type goreleaserArchiveFile struct {
+	Src         string `yaml:"src"`
+	Dst         string `yaml:"dst"`
+	StripParent bool   `yaml:"strip_parent"`
+}
 
 func TestDistributionDocsContract(t *testing.T) {
 	root := repoRoot(t)
@@ -20,7 +35,7 @@ func TestDistributionDocsContract(t *testing.T) {
 
 	readme := mustReadRepoFile(t, root, "README.md")
 	distDoc := mustReadRepoFile(t, root, "docs/distribution.md")
-	goreleaser := mustReadRepoFile(t, root, "goreleaser.yml")
+	goreleaserSrc := mustReadRepoFile(t, root, "goreleaser.yml")
 
 	t.Run("installer URLs pinned to release tag", func(t *testing.T) {
 		wantSnippet := "https://raw.githubusercontent.com/natori-hrj/vintar/" + releaseTag + "/contrib/install.sh \\\n  | sh -s -- -b ./bin " + releaseTag
@@ -38,13 +53,23 @@ func TestDistributionDocsContract(t *testing.T) {
 	})
 
 	t.Run("archive license list matches goreleaser", func(t *testing.T) {
-		if strings.Contains(goreleaser, "hostname_tables.LICENSE") {
-			if !strings.Contains(distDoc, "`licenses/hostname_tables.LICENSE`") {
-				t.Errorf("docs/distribution.md must document bundled licenses/hostname_tables.LICENSE")
+		var cfg goreleaserConfig
+		if err := yaml.Unmarshal([]byte(goreleaserSrc), &cfg); err != nil {
+			t.Fatalf("parse goreleaser.yml: %v", err)
+		}
+		if len(cfg.Archives) == 0 {
+			t.Fatalf("goreleaser.yml defines no archives")
+		}
+		for _, archive := range cfg.Archives {
+			if !archiveBundlesHostnameTablesLicense(t, archive.Files) {
+				t.Errorf("goreleaser.yml archive %q does not bundle internal/authorization/hostname_tables.LICENSE into licenses/hostname_tables.LICENSE", archive.ID)
 			}
-			if !strings.Contains(distDoc, "starting with v0.9.0") {
-				t.Errorf("docs/distribution.md must note that licenses/hostname_tables.LICENSE starts in v0.9.0")
-			}
+		}
+		if !strings.Contains(distDoc, "`licenses/hostname_tables.LICENSE`") {
+			t.Errorf("docs/distribution.md must document bundled licenses/hostname_tables.LICENSE")
+		}
+		if !strings.Contains(distDoc, "starting with v0.9.0") {
+			t.Errorf("docs/distribution.md must note that licenses/hostname_tables.LICENSE starts in v0.9.0")
 		}
 	})
 
@@ -61,14 +86,33 @@ func TestDistributionDocsContract(t *testing.T) {
 		}
 	})
 
-	t.Run("Cosign bundle verification notes v3 and v2.4.0+ requirement", func(t *testing.T) {
+	t.Run("Cosign bundle verification notes v3 and v2.4.1+ requirement", func(t *testing.T) {
 		if !strings.Contains(distDoc, "Cosign v3") {
 			t.Errorf("docs/distribution.md must specify Cosign v3 or newer for Sigstore Bundle v0.3 verification")
 		}
-		if !strings.Contains(distDoc, "Cosign v2.4.0") || !strings.Contains(distDoc, "--new-bundle-format") {
-			t.Errorf("docs/distribution.md must specify Cosign v2.4.0 or newer with --new-bundle-format")
+		if !strings.Contains(distDoc, "Cosign v2.4.1") || !strings.Contains(distDoc, "--new-bundle-format") {
+			t.Errorf("docs/distribution.md must specify Cosign v2.4.1 or newer with --new-bundle-format")
 		}
 	})
+}
+
+func archiveBundlesHostnameTablesLicense(t *testing.T, files []yaml.Node) bool {
+	t.Helper()
+	for i := range files {
+		if files[i].Kind != yaml.MappingNode {
+			continue
+		}
+		var entry goreleaserArchiveFile
+		if err := files[i].Decode(&entry); err != nil {
+			t.Fatalf("decode goreleaser archive file entry: %v", err)
+		}
+		if entry.Src == "internal/authorization/hostname_tables.LICENSE" &&
+			entry.Dst == "licenses" &&
+			entry.StripParent {
+			return true
+		}
+	}
+	return false
 }
 
 func mustReadRepoFile(t *testing.T, root, rel string) string {
@@ -77,5 +121,5 @@ func mustReadRepoFile(t *testing.T, root, rel string) string {
 	if err != nil {
 		t.Fatalf("read %s: %v", rel, err)
 	}
-	return string(data)
+	return strings.ReplaceAll(string(data), "\r\n", "\n")
 }
