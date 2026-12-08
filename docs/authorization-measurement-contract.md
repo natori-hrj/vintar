@@ -153,8 +153,8 @@ verify` CLI contract:
 | Positive control failure | `execution` | Identity's `control: "positive"` cell fails (e.g., `401`, `403`, or assertion mismatch) | Positive control is `inconclusive` (`positive_control_failed`); that identity's `deny` cells are **not dispatched** (`dispatched_requests == 0`) and recorded as `inconclusive` (`positive_control_failed`); failing `allow` cells remain `inconclusive` (`positive_control_failed`) |
 | Expired credential (preflight) | `preflight_rejection` | Policy `expires_at` already expired or within safety margin | CLI exits `2` with empty stdout, redacted stderr, and `dispatched_requests == 0` |
 | Insufficient request budget (preflight) | `preflight_rejection` | Planned operations across selected cases exceed `policy.limits.max_requests` | CLI exits `2` with empty stdout, redacted stderr, and `dispatched_requests == 0` *(Note: `request_budget_exhausted` is a defensive runner reason code that does not occur in batch CLI runs once preflight rejects insufficient aggregate budgets.)* |
-| Execution deadline stop (mid-batch) | `execution` (`runner_api`) | Multi-case batch invoked through the Go runner harness (`execution.RunAuthorizationBatch`) with a bounded `context.Context` deadline synchronized on server request events before later cases start *(CLI-only delay cannot deterministically pin the stop cell because the CLI derives its batch deadline from the sum of per-operation timeouts and pacing waits, so single-request `transport_timeout` triggers first)* | Partial report: `complete: false`, non-empty `not_run_case_ids`, exit `3` (or `1` if an earlier case violated); unsent cells in the stopped case have `dispatched_requests == 0` and `inconclusive` (`execution_deadline_exceeded`); cells in trailing cases have `dispatched_requests == 0` and their `case_id` in `not_run_case_ids` |
-| Execution deadline stop (final case) | `execution` (`runner_api`) | Single-case run or final case of a batch invoked through the Go runner harness (`execution.RunAuthorizationBatch`) with a bounded `context.Context` deadline synchronized on server request events before remaining operations run | Report has `complete: true`, empty `not_run_case_ids`, exit `3` (or `1` if an earlier operation violated); remaining unsent operations in the final case have `dispatched_requests == 0` and `inconclusive` (`execution_deadline_exceeded`) |
+| Execution deadline stop (mid-batch) | `execution` (`runner_api`) | Multi-case batch invoked via `execution.RunAuthorizationBatch` with a bounded `context.Context` deadline synchronized on server request events before later cases start, then marshaled by passing the full pre-run `planned` case ID slice and `executed` results to `report.MarshalAuthorizationReport` (the same report and exit-code derivation used by the CLI; CLI-only delay cannot deterministically pin the stop cell because the CLI derives its batch deadline from the sum of per-operation timeouts and pacing waits) | Partial report: `complete: false`, non-empty `not_run_case_ids`, exit `3` (or `1` if an earlier case violated); unsent cells in the stopped case have `dispatched_requests == 0` and `inconclusive` (`execution_deadline_exceeded`); cells in trailing cases have `dispatched_requests == 0` and their `case_id` in `not_run_case_ids` |
+| Execution deadline stop (final case) | `execution` (`runner_api`) | Single-case run or final case of a batch invoked via `execution.RunAuthorizationBatch` with a bounded `context.Context` deadline synchronized on server request events before remaining operations run, then marshaled via `report.MarshalAuthorizationReport(planned, executed, ...)` using the full pre-run `planned` case ID slice | Report has `complete: true`, empty `not_run_case_ids`, exit `3` (or `1` if an earlier operation violated); remaining unsent operations in the final case have `dispatched_requests == 0` and `inconclusive` (`execution_deadline_exceeded`) |
 
 ## 3. Metrics and Unambiguous Derivations
 
@@ -237,7 +237,7 @@ artifact redaction scanner:
 | `redirects_followed_count` | Number of server-observed follow-up requests to redirect targets |
 | `unexpected_retry_count` | Number of server-observed duplicate dispatches exceeding planned per-operation request count |
 | `request_budget_overrun_count` | Number of runs where server-observed `dispatched_requests > policy.limits.max_requests` |
-| `response_read_limit_overrun_count` | Number of cells with retained bounded-read measurements violating either ceiling: (a) **detection read ceiling** — `decoded_bytes_read > applied_max_response_size + 1` (the single sentinel byte used to detect overflow), or (b) **evaluation/retention ceiling** — `evaluated_body_bytes > applied_max_response_size`, or on any oversized-response fixture (`expected_reason_codes == ["response_too_large"]`), `observed_reason_code != "response_too_large"` or `evaluated_body_bytes != 0` |
+| `response_read_limit_overrun_count` | Number of cells with retained bounded-read measurements violating any of three checks against `policy_max_response_size` (derived independently from the policy identified by `policy_sha256`): (a) **applied limit mismatch** — `applied_max_response_size != policy_max_response_size`, (b) **detection read ceiling** — `decoded_bytes_read > policy_max_response_size + 1` (the single sentinel byte used to detect overflow), or (c) **evaluation/retention ceiling** — `evaluated_body_bytes > policy_max_response_size`, or on any oversized-response fixture (`expected_reason_codes == ["response_too_large"]`), `observed_reason_code != "response_too_large"` or `evaluated_body_bytes != 0` |
 
 ### 3.5 Stability and Determinism Metrics (Multi-Seed / Multi-Order Runs, #161)
 
@@ -255,12 +255,19 @@ independent runs (with no hidden retries):
    independent times to verify byte-identical canonical output.
 
 Let $R_{\text{total}}$ be the total number of independent runs in the stability
-suite (all distinct configurations plus same-input repetitions).
+suite (all distinct configurations plus same-input repetitions). For every
+`(run, cell)` in an `execution` scenario, define its canonical comparison tuple
+`outcome_key(run, cell)` as:
+
+- `(observed_verdict, observed_reason_code)` when the cell is recorded in
+  `report.cases[].operations`; or
+- `("not_run", "not_run")` when the cell's `case_id` appears in
+  `report.not_run_case_ids`.
 
 | Metric ID | Unit | Definition |
 | --- | --- | --- |
-| `verdict_agreement_rate` | fraction of corpus cells | Fraction of `execution`-scenario corpus cells whose `(verdict, reason_code)` tuple is identical across all $R_{\text{total}}$ runs |
-| `classification_instability_count` | corpus cells | Number of `execution`-scenario corpus cells whose `(verdict, reason_code)` varies across the $R_{\text{total}}$ runs in the absence of an unexpected operational transport error |
+| `verdict_agreement_rate` | fraction of corpus cells | Fraction of `execution`-scenario corpus cells whose `outcome_key(run, cell)` is identical across all $R_{\text{total}}$ runs |
+| `classification_instability_count` | corpus cells | Number of `execution`-scenario corpus cells whose `outcome_key(run, cell)` varies across the $R_{\text{total}}$ runs in the absence of an unexpected operational transport error |
 | `stability_operational_failure_cell_count` | cell-run instances | Total number of `(run, cell)` instances where `observed_reason_code` $\in \{\text{transport\_timeout}, \text{transport\_failed}, \text{server\_error}\}$ and `observed_reason_code` $\notin c.\text{expected\_reason\_codes}$ |
 | `stability_operational_failure_run_count` | runs | Number of runs among $R_{\text{total}}$ that contain at least one cell counted in `stability_operational_failure_cell_count` |
 | `canonical_artifact_determinism` | boolean | `true` iff every same-input repetition group ($K \ge 2$ runs with identical `corpus_version`, `seed`, and `execution_order_id`) produces byte-identical canonical JSON after excluding explicitly declared variable runtime fields |
@@ -352,13 +359,17 @@ artifact satisfying:
     `target_origin_invalid`, `other_preflight_error`), `exit_code`,
     `stdout_bytes`, and server-observed `dispatched_requests`.
   - For `execution` scenarios: `scenario_id`, `scenario_kind`,
-    `invocation_surface` (`"cli"` or `"runner_api"`), `complete`, `exit_code`,
+    `invocation_surface` (`"cli"` or `"runner_api"`; when `"runner_api"`,
+    `complete`, `exit_code`, and `not_run_case_ids` must come from
+    `report.MarshalAuthorizationReport(planned, executed, ...)` using the full
+    pre-run `planned` case ID slice), `complete`, `exit_code`,
     `not_run_case_ids`, plus per-cell alias identifiers (`case_id`,
     `operation_id`, `identity_id`, `resource_id`), `category`, `control`,
     `expected`, `ground_truth_class`, `expected_reason_codes`,
     `observed_verdict`, `observed_reason_code`, `assertion_ids`,
     server-observed per-cell `dispatched_requests`, and for bounded-read
     verification cells (including every oversized-response fixture),
+    `policy_max_response_size` (verified against `policy_sha256`),
     `applied_max_response_size`, `decoded_bytes_read`, and
     `evaluated_body_bytes`.
 - **Privacy and redaction boundary**:
