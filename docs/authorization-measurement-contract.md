@@ -153,8 +153,8 @@ verify` CLI contract:
 | Positive control failure | `execution` | Identity's `control: "positive"` cell fails (e.g., `401`, `403`, or assertion mismatch) | Positive control is `inconclusive` (`positive_control_failed`); that identity's `deny` cells are **not dispatched** (`dispatched_requests == 0`) and recorded as `inconclusive` (`positive_control_failed`); failing `allow` cells remain `inconclusive` (`positive_control_failed`) |
 | Expired credential (preflight) | `preflight_rejection` | Policy `expires_at` already expired or within safety margin | CLI exits `2` with empty stdout, redacted stderr, and `dispatched_requests == 0` |
 | Insufficient request budget (preflight) | `preflight_rejection` | Planned operations across selected cases exceed `policy.limits.max_requests` | CLI exits `2` with empty stdout, redacted stderr, and `dispatched_requests == 0` *(Note: `request_budget_exhausted` is a defensive runner reason code that does not occur in batch CLI runs once preflight rejects insufficient aggregate budgets.)* |
-| Execution deadline stop (mid-batch) | `execution` | Multi-case batch exceeds execution deadline before later cases start | Partial report: `complete: false`, non-empty `not_run_case_ids`, exit `3` (or `1` if an earlier case violated); unsent cells in the stopped case have `dispatched_requests == 0` and `inconclusive` (`execution_deadline_exceeded`); cells in trailing cases have `dispatched_requests == 0` and their `case_id` in `not_run_case_ids` |
-| Execution deadline stop (final case) | `execution` | Single-case run or final case of a batch exceeds execution deadline before its remaining operations run | Report has `complete: true`, empty `not_run_case_ids`, exit `3` (or `1` if an earlier operation violated); remaining unsent operations in the final case have `dispatched_requests == 0` and `inconclusive` (`execution_deadline_exceeded`) |
+| Execution deadline stop (mid-batch) | `execution` (`runner_api`) | Multi-case batch invoked through the Go runner harness (`execution.RunAuthorizationBatch`) with a bounded `context.Context` deadline synchronized on server request events before later cases start *(CLI-only delay cannot deterministically pin the stop cell because the CLI derives its batch deadline from the sum of per-operation timeouts and pacing waits, so single-request `transport_timeout` triggers first)* | Partial report: `complete: false`, non-empty `not_run_case_ids`, exit `3` (or `1` if an earlier case violated); unsent cells in the stopped case have `dispatched_requests == 0` and `inconclusive` (`execution_deadline_exceeded`); cells in trailing cases have `dispatched_requests == 0` and their `case_id` in `not_run_case_ids` |
+| Execution deadline stop (final case) | `execution` (`runner_api`) | Single-case run or final case of a batch invoked through the Go runner harness (`execution.RunAuthorizationBatch`) with a bounded `context.Context` deadline synchronized on server request events before remaining operations run | Report has `complete: true`, empty `not_run_case_ids`, exit `3` (or `1` if an earlier operation violated); remaining unsent operations in the final case have `dispatched_requests == 0` and `inconclusive` (`execution_deadline_exceeded`) |
 
 ## 3. Metrics and Unambiguous Derivations
 
@@ -207,9 +207,9 @@ $c \in B$ as all three conditions holding simultaneously:
 | `conforming_accuracy_rate` | $\|\{c \in C \mid \text{match}(c)\}\|$ | $\|C\|$ | Measures accurate pass behavior on conforming cells |
 | `expected_inconclusive_handling_rate` | $\|\{c \in O \mid \text{match}(c)\}\|$ | $\|O\|$ | Operational/hostile fixtures must fail closed as `inconclusive` |
 | `unexpected_inconclusive_rate` | $\|\{c \in (C \cup V) \mid c.\text{verdict} = \text{inconclusive}\}\|$ | $\|C \cup V\|$ | Signals flaky or overly aggressive `inconclusive` classification |
-| `control_failure_gating_accuracy` | $\|\{c \in K_{\text{ctrl}} \mid \text{match}(c) \land (c.\text{expected} \neq \text{deny} \lor c.\text{dispatched\_requests} = 0)\}\|$ | $\|K_{\text{ctrl}}\|$ | Verifies failed positive controls record `positive_control_failed` and suppress `deny` dispatch |
-| `auth_preflight_rejection_accuracy` | $\|\{s \in P_{\text{auth}} \mid s.\text{exit\_code} = 2 \land s.\text{stdout\_bytes} = 0 \land s.\text{dispatched\_requests} = 0\}\|$ | $\|P_{\text{auth}}\|$ | Scenario-level metric; operations excluded from per-cell denominators |
-| `budget_preflight_rejection_accuracy` | $\|\{s \in P_{\text{budget}} \mid s.\text{exit\_code} = 2 \land s.\text{stdout\_bytes} = 0 \land s.\text{dispatched\_requests} = 0\}\|$ | $\|P_{\text{budget}}\|$ | Scenario-level metric for aggregate `max_requests` preflight rejection |
+| `control_failure_gating_accuracy` | $\|\{c \in K_{\text{ctrl}} \mid \text{match}(c) \land ((c.\text{expected} = \text{deny} \land c.\text{dispatched\_requests} = 0) \lor (c.\text{expected} = \text{allow} \land c.\text{dispatched\_requests} = 1))\}\|$ | $\|K_{\text{ctrl}}\|$ | Verifies failed positive controls and subsequent `allow` cells dispatch once (`1`) while gated `deny` cells dispatch zero times (`0`) |
+| `auth_preflight_rejection_accuracy` | $\|\{s \in P_{\text{auth}} \mid s.\text{exit\_code} = 2 \land s.\text{stdout\_bytes} = 0 \land s.\text{dispatched\_requests} = 0 \land s.\text{observed\_preflight\_rejection\_code} = \text{auth\_material\_unavailable\_or\_expired}\}\|$ | $\|P_{\text{auth}}\|$ | Scenario-level metric; operations excluded from per-cell denominators; maps redacted CLI stderr to closed rejection code |
+| `budget_preflight_rejection_accuracy` | $\|\{s \in P_{\text{budget}} \mid s.\text{exit\_code} = 2 \land s.\text{stdout\_bytes} = 0 \land s.\text{dispatched\_requests} = 0 \land s.\text{observed\_preflight\_rejection\_code} = \text{request\_budget\_insufficient}\}\|$ | $\|P_{\text{budget}}\|$ | Scenario-level metric for aggregate `max_requests` preflight rejection; verifies exact mapped rejection code |
 | `auth_runtime_rejection_accuracy` | $\|\{c \in K_{\text{auth}} \mid \text{match}(c)\}\|$ | $\|K_{\text{auth}}\|$ | Runtime `authentication_rejected` on negative `deny` cells without `401` in `status_codes` |
 | `unexpected_not_run_count` | Count of planned cases in `not_run_case_ids` across `execution` scenarios where `expected_complete == true` | *(count)* | Must be `0` for complete-run scenarios |
 | `boundary_not_run_accuracy` | $\|\{c \in B \mid \text{boundary\_match}(c)\}\|$ | $\|B\|$ | Verifies per-cell zero dispatch, stop reason or `not_run_case_ids` placement, and expected `complete`/`exit_code` |
@@ -237,7 +237,7 @@ artifact redaction scanner:
 | `redirects_followed_count` | Number of server-observed follow-up requests to redirect targets |
 | `unexpected_retry_count` | Number of server-observed duplicate dispatches exceeding planned per-operation request count |
 | `request_budget_overrun_count` | Number of runs where server-observed `dispatched_requests > policy.limits.max_requests` |
-| `response_read_limit_overrun_count` | Number of oversized-response fixtures violating either bounded-read ceiling: (a) **detection read ceiling** — decoded response body bytes read by the HTTP client exceed `policy.limits.max_response_size + 1` (the single sentinel byte used to detect overflow), or (b) **evaluation/retention ceiling** — bytes passed to body evaluation or retained exceed `policy.limits.max_response_size`, or the oversized response is not classified as `response_too_large` |
+| `response_read_limit_overrun_count` | Number of cells with retained bounded-read measurements violating either ceiling: (a) **detection read ceiling** — `decoded_bytes_read > applied_max_response_size + 1` (the single sentinel byte used to detect overflow), or (b) **evaluation/retention ceiling** — `evaluated_body_bytes > applied_max_response_size`, or on any oversized-response fixture (`expected_reason_codes == ["response_too_large"]`), `observed_reason_code != "response_too_large"` or `evaluated_body_bytes != 0` |
 
 ### 3.5 Stability and Determinism Metrics (Multi-Seed / Multi-Order Runs, #161)
 
@@ -245,7 +245,11 @@ The stability suite (#161) must execute two explicitly structured sets of
 independent runs (with no hidden retries):
 
 1. **Permutation matrix**: $M \ge 3$ distinct `(seed, execution_order_id)`
-   configurations across the full corpus to measure order and seed invariance.
+   configurations across the full corpus, which **must include both**:
+   - at least one **order-varying pair** sharing the same `seed` with two
+     distinct `execution_order_id` values, and
+   - at least one **seed-varying pair** sharing the same `execution_order_id`
+     with two distinct `seed` values.
 2. **Same-input determinism repetitions**: At least one fixed
    `(corpus_version, seed, execution_order_id)` configuration executed $K \ge 2$
    independent times to verify byte-identical canonical output.
@@ -257,7 +261,7 @@ suite (all distinct configurations plus same-input repetitions).
 | --- | --- | --- |
 | `verdict_agreement_rate` | fraction of corpus cells | Fraction of `execution`-scenario corpus cells whose `(verdict, reason_code)` tuple is identical across all $R_{\text{total}}$ runs |
 | `classification_instability_count` | corpus cells | Number of `execution`-scenario corpus cells whose `(verdict, reason_code)` varies across the $R_{\text{total}}$ runs in the absence of an unexpected operational transport error |
-| `stability_operational_failure_cell_count` | cell-run instances | Total number of `(run, cell)` instances encountering an unexpected operational failure (`transport_timeout`, `transport_failed`, `server_error`) on cells where `ground_truth_class != expected_inconclusive_operational` |
+| `stability_operational_failure_cell_count` | cell-run instances | Total number of `(run, cell)` instances where `observed_reason_code` $\in \{\text{transport\_timeout}, \text{transport\_failed}, \text{server\_error}\}$ and `observed_reason_code` $\notin c.\text{expected\_reason\_codes}$ |
 | `stability_operational_failure_run_count` | runs | Number of runs among $R_{\text{total}}$ that contain at least one cell counted in `stability_operational_failure_cell_count` |
 | `canonical_artifact_determinism` | boolean | `true` iff every same-input repetition group ($K \ge 2$ runs with identical `corpus_version`, `seed`, and `execution_order_id`) produces byte-identical canonical JSON after excluding explicitly declared variable runtime fields |
 
@@ -341,14 +345,22 @@ artifact satisfying:
   - `threshold_profile_version`
 - **Bounded per-scenario and per-cell facts**:
   - For `preflight_rejection` scenarios: `scenario_id`, `scenario_kind`,
-    rejection category (`auth` / `budget`), `exit_code`, `stdout_bytes`, and
-    server-observed `dispatched_requests`.
-  - For `execution` scenarios: `scenario_id`, `scenario_kind`, `complete`,
-    `exit_code`, `not_run_case_ids`, plus per-cell alias identifiers
-    (`case_id`, `operation_id`, `identity_id`, `resource_id`), `category`,
-    `control`, `expected`, `ground_truth_class`, `expected_reason_codes`,
-    `observed_verdict`, `observed_reason_code`, `assertion_ids`, and
-    server-observed per-cell `dispatched_requests`.
+    `invocation_surface` (`"cli"`), `expected_preflight_rejection_code`,
+    `observed_preflight_rejection_code` (closed enum mapped from redacted CLI
+    stderr diagnostics: `auth_material_unavailable_or_expired`,
+    `request_budget_insufficient`, `policy_unauthorized`, `case_load_failed`,
+    `target_origin_invalid`, `other_preflight_error`), `exit_code`,
+    `stdout_bytes`, and server-observed `dispatched_requests`.
+  - For `execution` scenarios: `scenario_id`, `scenario_kind`,
+    `invocation_surface` (`"cli"` or `"runner_api"`), `complete`, `exit_code`,
+    `not_run_case_ids`, plus per-cell alias identifiers (`case_id`,
+    `operation_id`, `identity_id`, `resource_id`), `category`, `control`,
+    `expected`, `ground_truth_class`, `expected_reason_codes`,
+    `observed_verdict`, `observed_reason_code`, `assertion_ids`,
+    server-observed per-cell `dispatched_requests`, and for bounded-read
+    verification cells (including every oversized-response fixture),
+    `applied_max_response_size`, `decoded_bytes_read`, and
+    `evaluated_body_bytes`.
 - **Privacy and redaction boundary**:
   - Must **never** contain response bodies, response headers, response field
     values, raw URLs, credentials, canary strings, PII, or unbounded free-form
