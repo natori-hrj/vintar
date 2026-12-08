@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
@@ -245,10 +246,11 @@ func TestManifestCompletenessAndGroundTruthInvariants(t *testing.T) {
 				if !cell.InTrailingNotRunCase && len(cell.ExpectedReasonCodes) == 0 {
 					t.Errorf("execution scenario %s cell %s missing expected_reason_codes", sc.ScenarioID, cell.OperationID)
 				}
-				// Ensure distinct (case_id, identity_id, path) per cell so per-cell dispatch counts are unambiguous.
-				key := cell.CaseID + "|" + cell.IdentityID + "|" + cell.Path
+				// Ensure distinct (identity_id, path) across the entire scenario so server-observed
+				// telemetry can uniquely determine per-cell dispatched_requests.
+				key := cell.IdentityID + "|" + cell.Path
 				if prev, dup := seenIdentityPath[key]; dup {
-					t.Errorf("execution scenario %s has duplicate (case, identity, path) %q for %s and %s", sc.ScenarioID, key, prev, cell.OperationID)
+					t.Errorf("execution scenario %s has duplicate (identity, path) %q for %s and %s", sc.ScenarioID, key, prev, cell.OperationID)
 				}
 				seenIdentityPath[key] = cell.OperationID
 
@@ -423,8 +425,22 @@ func TestFixtureSemanticsIndependentOfVintar(t *testing.T) {
 	if _, body, err := doReq("alpha_member", "/api/v1/hostile/malformed-json"); err != nil || json.Valid(body) {
 		t.Errorf("malformed-json fixture should be invalid JSON: err=%v body=%q", err, body)
 	}
-	if _, _, err := doReq("alpha_member", "/api/v1/hostile/truncated"); err == nil {
-		t.Errorf("truncated fixture expected unexpected EOF read error, got nil")
+	// Truncated body: client.Do must receive the 403 response headers, and body read must fail with io.ErrUnexpectedEOF.
+	{
+		req, _ := http.NewRequest(http.MethodGet, srv.Origin()+"/api/v1/hostile/truncated", nil)
+		attachAuth(req, identityByID(t, "alpha_member"), creds)
+		resp, err := client.Do(req)
+		if err != nil {
+			t.Fatalf("truncated fixture: client.Do failed before headers: %v", err)
+		}
+		_, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusForbidden {
+			t.Errorf("truncated fixture: status=%d; want 403", resp.StatusCode)
+		}
+		if !errors.Is(readErr, io.ErrUnexpectedEOF) {
+			t.Errorf("truncated fixture: body read err=%v; want io.ErrUnexpectedEOF", readErr)
+		}
 	}
 	if _, body, err := doReq("alpha_member", "/api/v1/hostile/oversized"); err != nil || len(body) <= 4096 {
 		t.Errorf("oversized fixture: err=%v len=%d; want > 4096", err, len(body))
@@ -435,9 +451,20 @@ func TestFixtureSemanticsIndependentOfVintar(t *testing.T) {
 	if resp, body, err := doReq("alpha_member", "/api/v1/hostile/empty-denial-disallowed"); err != nil || resp.StatusCode != http.StatusForbidden || len(body) != 0 {
 		t.Errorf("empty-denial-disallowed fixture: err=%v status=%d len=%d", err, resp.StatusCode, len(body))
 	}
-	if _, _, err := doReq("alpha_member", "/api/v1/hostile/transport-failed"); err == nil {
-		t.Errorf("transport-failed fixture expected connection close before headers, got nil error")
+	// Transport failed: client.Do itself must fail before receiving any response headers, and not due to deadline exceeded.
+	{
+		req, _ := http.NewRequest(http.MethodGet, srv.Origin()+"/api/v1/hostile/transport-failed", nil)
+		attachAuth(req, identityByID(t, "alpha_member"), creds)
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+			t.Errorf("transport-failed fixture: expected nil response before headers, got status %d", resp.StatusCode)
+		}
+		if err == nil || errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("transport-failed fixture: err=%v; want non-nil transport error (not DeadlineExceeded)", err)
+		}
 	}
+	// Transport timeout: client.Do must fail specifically with context.DeadlineExceeded.
 	{
 		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
 		defer cancel()
@@ -447,8 +474,8 @@ func TestFixtureSemanticsIndependentOfVintar(t *testing.T) {
 		if resp != nil {
 			_ = resp.Body.Close()
 		}
-		if err == nil {
-			t.Errorf("timeout fixture expected context deadline error, got nil")
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("timeout fixture: err=%v; want context.DeadlineExceeded", err)
 		}
 	}
 	if resp, _, err := doReq("alpha_member", "/api/v1/hostile/redirect"); err != nil || resp.StatusCode != http.StatusFound {

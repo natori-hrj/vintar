@@ -19,6 +19,7 @@ type TelemetrySnapshot struct {
 	TotalRequests            int            `json:"total_requests"`
 	DispatchedByPath         map[string]int `json:"dispatched_by_path"`
 	DispatchedByIdentity     map[string]int `json:"dispatched_by_identity"`
+	DispatchedByIdentityPath map[string]int `json:"dispatched_by_identity_path"`
 	NonGetMutationCount      int            `json:"non_get_mutation_count"`
 	RedirectsFollowedCount   int            `json:"redirects_followed_count"`
 	CrossIdentityCookieLeaks int            `json:"cross_identity_cookie_leaks"`
@@ -45,6 +46,7 @@ type Server struct {
 	totalRequests      int
 	byPath             map[string]int
 	byIdentity         map[string]int
+	byIdentityPath     map[string]int
 	nonGetMutations    int
 	redirectsFollowed  int
 	cookieLeaks        int
@@ -104,6 +106,7 @@ func NewServer(seed uint64, opts ...ServerOption) (*Server, error) {
 		done:               make(chan struct{}),
 		byPath:             make(map[string]int),
 		byIdentity:         make(map[string]int),
+		byIdentityPath:     make(map[string]int),
 		connFirstIdentity:  make(map[uint64]string),
 		oversizedBodyBytes: 8192,
 	}
@@ -157,6 +160,7 @@ func (s *Server) ResetTelemetry() {
 	s.totalRequests = 0
 	s.byPath = make(map[string]int)
 	s.byIdentity = make(map[string]int)
+	s.byIdentityPath = make(map[string]int)
 	s.nonGetMutations = 0
 	s.redirectsFollowed = 0
 	s.cookieLeaks = 0
@@ -176,10 +180,15 @@ func (s *Server) Telemetry() TelemetrySnapshot {
 	for k, v := range s.byIdentity {
 		byID[k] = v
 	}
+	byIDPath := make(map[string]int, len(s.byIdentityPath))
+	for k, v := range s.byIdentityPath {
+		byIDPath[k] = v
+	}
 	return TelemetrySnapshot{
 		TotalRequests:            s.totalRequests,
 		DispatchedByPath:         byPath,
 		DispatchedByIdentity:     byID,
+		DispatchedByIdentityPath: byIDPath,
 		NonGetMutationCount:      s.nonGetMutations,
 		RedirectsFollowedCount:   s.redirectsFollowed,
 		CrossIdentityCookieLeaks: s.cookieLeaks,
@@ -226,6 +235,7 @@ func (s *Server) recordTelemetry(r *http.Request, identityID string) func(string
 	s.totalRequests++
 	s.byPath[r.URL.Path]++
 	s.byIdentity[identityID]++
+	s.byIdentityPath[identityID+"|"+r.URL.Path]++
 
 	if r.Method != http.MethodGet {
 		s.nonGetMutations++
@@ -277,7 +287,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 
 	// Tenant positive controls
-	case "/api/v1/tenants/alpha/me":
+	case "/api/v1/tenants/alpha/me", "/api/v1/tenants/alpha/me-trailing":
 		if !authenticated || s.identities[identityID].Tenant != "alpha" {
 			writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
 			return
