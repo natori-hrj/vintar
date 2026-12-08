@@ -15,7 +15,7 @@ import (
 )
 
 // CorpusVersion is the semantic version of the ground-truth corpus definition.
-const CorpusVersion = "authz-corpus-v1.0.0"
+const CorpusVersion = "1.0.0"
 
 // ExecutionOrderID identifies how scenarios/operations are ordered in a manifest.
 type ExecutionOrderID string
@@ -102,15 +102,19 @@ func DeriveCredentials(seed uint64) SyntheticCredentials {
 		if id.Authentication != "required" {
 			continue
 		}
-		var val string
+		var headerVal, envVal string
 		switch id.CredentialKind {
 		case "basic":
-			val = base64.StdEncoding.EncodeToString([]byte(id.ID + ":" + tok(id.ID)))
+			// Policy v1 expects raw "username:password" in the env var and
+			// Base64-encodes it when constructing the Authorization header.
+			envVal = id.ID + ":" + tok(id.ID)
+			headerVal = base64.StdEncoding.EncodeToString([]byte(envVal))
 		default:
-			val = tok(id.ID)
+			envVal = tok(id.ID)
+			headerVal = envVal
 		}
-		creds.ByIdentity[id.ID] = val
-		creds.ByEnvVar[id.EnvVar] = val
+		creds.ByIdentity[id.ID] = headerVal
+		creds.ByEnvVar[id.EnvVar] = envVal
 	}
 	return creds
 }

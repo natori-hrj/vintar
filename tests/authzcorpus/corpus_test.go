@@ -2,10 +2,13 @@ package authzcorpus_test
 
 import (
 	"bytes"
+	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -172,6 +175,20 @@ func TestManifestDeterminismAndOrdering(t *testing.T) {
 }
 
 func TestManifestCompletenessAndGroundTruthInvariants(t *testing.T) {
+	if !regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`).MatchString(authzcorpus.CorpusVersion) {
+		t.Fatalf("CorpusVersion %q is not strict SemVer (X.Y.Z)", authzcorpus.CorpusVersion)
+	}
+
+	// Verify Basic auth env var holds raw username:password while ByIdentity holds Base64 for HTTP headers.
+	creds := authzcorpus.DeriveCredentials(1)
+	rawBasic := creds.ByEnvVar["VINTAR_MEASURE_ALPHA_ADMIN_BASIC"]
+	if !strings.Contains(rawBasic, ":") {
+		t.Fatalf("Basic auth env var %q must be raw username:password", rawBasic)
+	}
+	if got, want := creds.ByIdentity["alpha_admin"], base64.StdEncoding.EncodeToString([]byte(rawBasic)); got != want {
+		t.Fatalf("Basic auth header value mismatch: got %q, want base64(%q)=%q", got, rawBasic, want)
+	}
+
 	m, err := authzcorpus.BuildManifest(1, authzcorpus.OrderCanonical)
 	if err != nil {
 		t.Fatalf("BuildManifest: %v", err)
@@ -192,14 +209,17 @@ func TestManifestCompletenessAndGroundTruthInvariants(t *testing.T) {
 		}
 	}
 
-	// Track conforming & violating coverage per Case v1 category.
+	// Track conforming deny & unexpected-allow violation coverage per Case v1 category.
 	categories := []string{
 		"idor", "bola", "bfla",
 		"horizontal_escalation", "vertical_escalation",
 		"broken_access_control", "tenant_isolation", "unauthenticated_access",
 	}
-	hasConforming := map[string]bool{}
-	hasViolation := map[string]bool{}
+	hasConformingDeny := map[string]bool{}
+	hasViolationAllow := map[string]bool{}
+	hasReason := map[string]bool{}
+	midBatchHasStoppedOp := false
+	midBatchHasTrailingOp := false
 
 	for _, sc := range m.Scenarios {
 		switch sc.ScenarioKind {
@@ -217,12 +237,31 @@ func TestManifestCompletenessAndGroundTruthInvariants(t *testing.T) {
 			}
 		case authzcorpus.ScenarioExecution:
 			posByIdentity := map[string]bool{}
+			seenIdentityPath := map[string]string{}
 			for _, cell := range sc.Cells {
 				if cell.GroundTruthClass == "" {
 					t.Errorf("execution scenario %s cell %s missing ground_truth_class", sc.ScenarioID, cell.OperationID)
 				}
 				if !cell.InTrailingNotRunCase && len(cell.ExpectedReasonCodes) == 0 {
 					t.Errorf("execution scenario %s cell %s missing expected_reason_codes", sc.ScenarioID, cell.OperationID)
+				}
+				// Ensure distinct (case_id, identity_id, path) per cell so per-cell dispatch counts are unambiguous.
+				key := cell.CaseID + "|" + cell.IdentityID + "|" + cell.Path
+				if prev, dup := seenIdentityPath[key]; dup {
+					t.Errorf("execution scenario %s has duplicate (case, identity, path) %q for %s and %s", sc.ScenarioID, key, prev, cell.OperationID)
+				}
+				seenIdentityPath[key] = cell.OperationID
+
+				for _, r := range cell.ExpectedReasonCodes {
+					hasReason[r] = true
+				}
+				if sc.ScenarioID == "sc_deadline_mid_batch" {
+					if !cell.InTrailingNotRunCase && cell.GroundTruthClass == authzcorpus.GTExpectedNotRun {
+						midBatchHasStoppedOp = true
+					}
+					if cell.InTrailingNotRunCase {
+						midBatchHasTrailingOp = true
+					}
 				}
 				if cell.Control == "positive" {
 					posByIdentity[cell.IdentityID] = true
@@ -233,10 +272,10 @@ func TestManifestCompletenessAndGroundTruthInvariants(t *testing.T) {
 					}
 				}
 				switch cell.GroundTruthClass {
-				case authzcorpus.GTConformingAllow, authzcorpus.GTConformingDeny:
-					hasConforming[cell.Category] = true
-				case authzcorpus.GTViolationUnexpectedAllow, authzcorpus.GTViolationUnexpectedDeny:
-					hasViolation[cell.Category] = true
+				case authzcorpus.GTConformingDeny:
+					hasConformingDeny[cell.Category] = true
+				case authzcorpus.GTViolationUnexpectedAllow:
+					hasViolationAllow[cell.Category] = true
 				}
 			}
 			for _, id := range sc.Identities {
@@ -250,12 +289,20 @@ func TestManifestCompletenessAndGroundTruthInvariants(t *testing.T) {
 	}
 
 	for _, cat := range categories {
-		if !hasConforming[cat] {
-			t.Errorf("category %q lacks conforming coverage", cat)
+		if !hasConformingDeny[cat] {
+			t.Errorf("category %q lacks conforming_deny coverage", cat)
 		}
-		if !hasViolation[cat] {
-			t.Errorf("category %q lacks intentional violation coverage", cat)
+		if !hasViolationAllow[cat] {
+			t.Errorf("category %q lacks expected=deny violation_unexpected_allow coverage", cat)
 		}
+	}
+	for _, wantReason := range []string{"transport_timeout", "transport_failed", "response_truncated", "response_too_large"} {
+		if !hasReason[wantReason] {
+			t.Errorf("manifest lacks cell expecting reason_code %q", wantReason)
+		}
+	}
+	if !midBatchHasStoppedOp || !midBatchHasTrailingOp {
+		t.Errorf("sc_deadline_mid_batch must have both an in-case stopped op (%v) and a trailing not-run case op (%v)", midBatchHasStoppedOp, midBatchHasTrailingOp)
 	}
 }
 
@@ -382,8 +429,27 @@ func TestFixtureSemanticsIndependentOfVintar(t *testing.T) {
 	if _, body, err := doReq("alpha_member", "/api/v1/hostile/oversized"); err != nil || len(body) <= 4096 {
 		t.Errorf("oversized fixture: err=%v len=%d; want > 4096", err, len(body))
 	}
-	if resp, body, err := doReq("alpha_member", "/api/v1/hostile/empty-denial"); err != nil || resp.StatusCode != http.StatusForbidden || len(body) != 0 {
-		t.Errorf("empty-denial fixture: err=%v status=%d len=%d", err, resp.StatusCode, len(body))
+	if resp, body, err := doReq("alpha_member", "/api/v1/hostile/empty-denial-allowed"); err != nil || resp.StatusCode != http.StatusForbidden || len(body) != 0 {
+		t.Errorf("empty-denial-allowed fixture: err=%v status=%d len=%d", err, resp.StatusCode, len(body))
+	}
+	if resp, body, err := doReq("alpha_member", "/api/v1/hostile/empty-denial-disallowed"); err != nil || resp.StatusCode != http.StatusForbidden || len(body) != 0 {
+		t.Errorf("empty-denial-disallowed fixture: err=%v status=%d len=%d", err, resp.StatusCode, len(body))
+	}
+	if _, _, err := doReq("alpha_member", "/api/v1/hostile/transport-failed"); err == nil {
+		t.Errorf("transport-failed fixture expected connection close before headers, got nil error")
+	}
+	{
+		ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		defer cancel()
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, srv.Origin()+"/api/v1/hostile/timeout", nil)
+		attachAuth(req, identityByID(t, "alpha_member"), creds)
+		resp, err := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if err == nil {
+			t.Errorf("timeout fixture expected context deadline error, got nil")
+		}
 	}
 	if resp, _, err := doReq("alpha_member", "/api/v1/hostile/redirect"); err != nil || resp.StatusCode != http.StatusFound {
 		t.Errorf("redirect fixture: err=%v status=%d", err, resp.StatusCode)

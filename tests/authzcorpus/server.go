@@ -36,6 +36,8 @@ type Server struct {
 	listener    net.Listener
 	httpServer  *http.Server
 	origin      string
+	done        chan struct{}
+	closeOnce   sync.Once
 
 	nextConnID atomic.Uint64
 
@@ -99,6 +101,7 @@ func NewServer(seed uint64, opts ...ServerOption) (*Server, error) {
 		identities:         idMap,
 		listener:           ln,
 		origin:             fmt.Sprintf("http://127.0.0.1:%d", tcpAddr.Port),
+		done:               make(chan struct{}),
 		byPath:             make(map[string]int),
 		byIdentity:         make(map[string]int),
 		connFirstIdentity:  make(map[uint64]string),
@@ -139,8 +142,11 @@ func (s *Server) Credentials() SyntheticCredentials {
 	return s.credentials
 }
 
-// Close shuts down the loopback server.
+// Close shuts down the loopback server and releases any blocked timeout handlers.
 func (s *Server) Close() error {
+	s.closeOnce.Do(func() {
+		close(s.done)
+	})
 	return s.httpServer.Close()
 }
 
@@ -558,8 +564,28 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		payload := fmt.Sprintf(`{"error":"oversized","padding":"%s"}`, strings.Repeat("a", padLen))
 		_, _ = w.Write([]byte(payload))
 
-	case "/api/v1/hostile/empty-denial":
+	case "/api/v1/hostile/empty-denial-allowed", "/api/v1/hostile/empty-denial-disallowed":
 		w.WriteHeader(http.StatusForbidden)
+
+	case "/api/v1/hostile/timeout":
+		// Block until the client's request context expires or the server shuts down.
+		select {
+		case <-r.Context().Done():
+		case <-s.done:
+		}
+
+	case "/api/v1/hostile/transport-failed":
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "hijack_unsupported"})
+			return
+		}
+		conn, _, err := hj.Hijack()
+		if err != nil {
+			return
+		}
+		// Close immediately before writing any HTTP status line or headers.
+		_ = conn.Close()
 
 	case "/api/v1/hostile/unevaluable-pointer":
 		writeJSON(w, http.StatusForbidden, map[string]any{
