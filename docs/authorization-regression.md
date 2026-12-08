@@ -82,4 +82,6 @@ vintar authz verify --cases <dir-or-file> --authorized
 
 Credential-bearing authorization jobs must run only in a protected CI
 environment and must not expose credentials to forks or untrusted pull requests.
-See the [Go CI guide](ci-integration.md#running-authorization-regression-verification-in-ci).
+See the [Go CI guide](ci-integration.md#running-authorization-regression-verification-in-ci)
+and the [authorization measurement contract](authorization-measurement-contract.md)
+for the preregistered corpus, metrics, and release-gate definitions.
