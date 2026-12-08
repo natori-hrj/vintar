@@ -70,6 +70,13 @@ func TestAuthorizationMeasurementContractAlignment(t *testing.T) {
 			"\"acceptance\"",
 			"threshold_profile_version",
 			"No silent promotion from characterization to acceptance",
+			"`preflight_rejection`",
+			"`budget_preflight_rejection_accuracy`",
+			"policy.limits.max_response_size + 1",
+			"boundary\\_match",
+			"expected_inconclusive_auth_rejected",
+			"stability_operational_failure_cell_count",
+			"stability_operational_failure_run_count",
 		}
 		for _, clause := range requiredClauses {
 			if !strings.Contains(contract, clause) {
