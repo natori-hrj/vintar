@@ -19,7 +19,7 @@ C compiler. Use `GO_ROOT` and `EXPECTED_GO_VERSION` to run the build and
 test gate against an already verified Go installation:
 
 ```sh
-EXPECTED_GO_VERSION=go1.27.4 bash scripts/check_go_foundation.sh
+EXPECTED_GO_VERSION=go1.27.5 bash scripts/check_go_foundation.sh
 ```
 
 The foundation gate checks modules and contracts, builds twice in separate
@@ -40,7 +40,7 @@ bash scripts/run_go_ci.sh
 ```
 
 [The GitHub workflow](../.github/workflows/vintar-go-ci.yml) runs that same
-gate. It checks Go 1.26.0 and 1.27.4, scans full Git history with Gitleaks,
+gate. It checks Go 1.26.0 and 1.27.5, scans full Git history with Gitleaks,
 tests scanner failure and redaction with synthetic data, runs the race
 suite, and scans Go packages with pinned govulncheck. The workflow uses
 read-only repository permissions and does not run on tags or publish

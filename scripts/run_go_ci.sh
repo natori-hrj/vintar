@@ -39,10 +39,11 @@ export TMPDIR="$temp_parent"
 results=$(mktemp -d "$temp_parent/vintar-go-ci.XXXXXXXX")
 scratch="$results/work"
 phase='initialization'
-versions=(go1.26.0 go1.27.4)
+current_go=go1.27.5
+versions=(go1.26.0 "$current_go")
 archive_hashes=(
     aac1b08a0fb0c4e0a7c1555beb7b59180b05dfc5a3d62e40e9de90cd42f88235
-    7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840
+    174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
 )
 govuln_module=golang.org/x/vuln
 govuln_version=v1.10.0
@@ -154,15 +155,15 @@ done
 
 phase='Go race tests'
 (
-    export GOROOT="$scratch/go1.27.4" CGO_ENABLED=1
+    export GOROOT="$scratch/$current_go" CGO_ENABLED=1
     export PATH="$GOROOT/bin:$PATH"
-    export GOMODCACHE="$scratch/product-modules" GOCACHE="$scratch/go1.27.4-check-cache"
+    export GOMODCACHE="$scratch/product-modules" GOCACHE="$scratch/$current_go-check-cache"
     go test -mod=readonly -count=1 -race ./...
 ) 2>&1 | tee "$results/race.log"
 
 phase="govulncheck $govuln_version installation or scan"
 (
-    export GOROOT="$scratch/go1.27.4"
+    export GOROOT="$scratch/$current_go"
     export PATH="$GOROOT/bin:$PATH"
     export GOPATH="$scratch/vuln-gopath" GOMODCACHE="$scratch/vuln-modules"
     export GOCACHE="$scratch/vuln-cache" GOBIN="$scratch/vuln-bin"
@@ -172,7 +173,7 @@ phase="govulncheck $govuln_version installation or scan"
     "$GOROOT/bin/go" install "$govuln_module/cmd/govulncheck@$govuln_version"
     (cd -- "$GOBIN" && "$GOROOT/bin/go" version -m govulncheck) |
         tee "$results/govulncheck.buildinfo"
-    grep -Fxq 'govulncheck: go1.27.4' "$results/govulncheck.buildinfo"
+    grep -Fxq "govulncheck: $current_go" "$results/govulncheck.buildinfo"
     grep -Fxq $'\tpath\t'"$govuln_module/cmd/govulncheck" "$results/govulncheck.buildinfo"
     awk -F '\t' -v mod="$govuln_module" -v version="$govuln_version" \
         '$2 == "mod" && $3 == mod && $4 == version && $5 ~ /^h1:.+$/ { found = 1 }
