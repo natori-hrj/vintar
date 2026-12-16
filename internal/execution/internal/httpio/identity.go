@@ -22,14 +22,16 @@ import (
 var ErrBodyRead = errors.New("HTTP response body read failed")
 
 // IdentityResponse is the bounded HTTP response returned by IdentityClient.
-// It retains only status, content-type values, bounded body bytes, truncation, and elapsed time.
+// It retains only status, content-type values, bounded body bytes, truncation, read counts, and elapsed time.
 type IdentityResponse struct {
-	Status       int
-	ContentType  string
-	ContentTypes []string
-	Body         []byte
-	Truncated    bool
-	Elapsed      time.Duration
+	Status           int
+	ContentType      string
+	ContentTypes     []string
+	Body             []byte
+	Truncated        bool
+	AppliedLimit     int64
+	DecodedBytesRead int64
+	Elapsed          time.Duration
 }
 
 // IdentityClient owns one isolated http.Transport connection pool and one
@@ -181,7 +183,7 @@ func (c *IdentityClient) Send(
 		return res, nil
 	}
 
-	body, truncated, err := readBoundedBody(ctx, reply, limit)
+	body, truncated, err := readBoundedBody(ctx, reply, limit, &res)
 	if err != nil {
 		return res, err
 	}
@@ -190,7 +192,7 @@ func (c *IdentityClient) Send(
 	return res, nil
 }
 
-func readBoundedBody(ctx context.Context, reply *http.Response, limit int64) ([]byte, bool, error) {
+func readBoundedBody(ctx context.Context, reply *http.Response, limit int64, res *IdentityResponse) ([]byte, bool, error) {
 	var reader io.Reader = reply.Body
 	encodings := strings.Split(strings.Join(reply.Header.Values("Content-Encoding"), ","), ",")
 	if len(encodings) > 16 {
@@ -221,7 +223,9 @@ func readBoundedBody(ctx context.Context, reply *http.Response, limit int64) ([]
 		defer decoded.Close()
 		reader = decoded
 	}
+	res.AppliedLimit = limit
 	body, err := io.ReadAll(io.LimitReader(reader, limit+1))
+	res.DecodedBytesRead = int64(len(body))
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()

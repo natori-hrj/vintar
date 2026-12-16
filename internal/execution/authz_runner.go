@@ -279,6 +279,25 @@ func orderedAuthzOperations(c authorization.Case) []authorization.Operation {
 	return ops
 }
 
+// AuthorizationObservation exposes numeric measurements and aliases only.
+// An observer runs synchronously after each attempted operation, including
+// operations stopped while waiting for the governor.
+type AuthorizationObservation struct {
+	CaseID, OperationID                        string
+	AppliedLimit, DecodedBytes, EvaluatedBytes int64
+	Elapsed                                    time.Duration
+	Attempted, Paced                           bool
+}
+
+type observerKey struct{}
+type observationKey struct{}
+
+// WithAuthorizationObserver attaches a per-run observer without changing the
+// public authorization report or exposing any request or response material.
+func WithAuthorizationObserver(ctx context.Context, observe func(AuthorizationObservation)) context.Context {
+	return context.WithValue(ctx, observerKey{}, observe)
+}
+
 func executeAuthzOperation(
 	ctx context.Context,
 	exec *AuthorizationExecution,
@@ -287,6 +306,12 @@ func executeAuthzOperation(
 	ic, err := exec.Identity(op.IdentityID())
 	if err != nil {
 		return "", "", err
+	}
+	var stats *AuthorizationObservation
+	if observe, _ := ctx.Value(observerKey{}).(func(AuthorizationObservation)); observe != nil {
+		stats = &AuthorizationObservation{CaseID: exec.plan.CaseID(), OperationID: op.ID()}
+		ctx = context.WithValue(ctx, observationKey{}, stats)
+		defer func() { observe(*stats) }()
 	}
 	resp, sendErr := ic.Send(ctx, AuthorizationRequest{
 		Method: op.Request().Method(),
@@ -319,6 +344,9 @@ func executeAuthzOperation(
 	}
 
 	// Evaluate assertions and discard body bytes immediately.
+	if stats != nil {
+		stats.EvaluatedBytes = int64(len(resp.Body))
+	}
 	evaluated := authorization.EvaluateResponse(op, resp.Status, resp.ContentTypes, resp.Body)
 	resp.Body = nil
 	return evaluated, "", nil

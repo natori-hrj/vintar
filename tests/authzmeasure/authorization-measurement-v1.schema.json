@@ -1,0 +1,422 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://vintar.dev/schemas/authorization-measurement-v1.schema.json",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "report_type",
+    "run_kind",
+    "tool_version",
+    "source_commit",
+    "corpus_version",
+    "corpus_sha256",
+    "case_bundle_sha256",
+    "policy_sha256",
+    "facts_sha256",
+    "seed",
+    "execution_order_id",
+    "threshold_profile_version",
+    "status",
+    "scenarios",
+    "metrics"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "report_type": {
+      "const": "authorization_measurement"
+    },
+    "run_kind": {
+      "enum": [
+        "characterization",
+        "acceptance"
+      ]
+    },
+    "tool_version": {
+      "type": "string",
+      "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "maxLength": 32
+    },
+    "source_commit": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{40}$"
+    },
+    "corpus_version": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$",
+      "maxLength": 32
+    },
+    "corpus_sha256": { "$ref": "#/$defs/sha256" },
+    "case_bundle_sha256": { "$ref": "#/$defs/sha256" },
+    "policy_sha256": { "$ref": "#/$defs/sha256" },
+    "facts_sha256": { "$ref": "#/$defs/sha256" },
+    "seed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 18446744073709551615
+    },
+    "execution_order_id": {
+      "enum": [
+        "canonical",
+        "reverse",
+        "seeded_shuffle"
+      ]
+    },
+    "threshold_profile_version": { "$ref": "#/$defs/alias" },
+    "status": {
+      "enum": [
+        "complete",
+        "interrupted",
+        "failed"
+      ]
+    },
+    "scenarios": {
+      "type": "array",
+      "maxItems": 128,
+      "items": { "$ref": "#/$defs/scenario" }
+    },
+    "metrics": { "$ref": "#/$defs/metrics" }
+  },
+  "$defs": {
+    "count": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 16777216
+    },
+    "alias": {
+      "type": "string",
+      "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$"
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "rate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "numerator",
+        "denominator"
+      ],
+      "properties": {
+        "numerator": { "$ref": "#/$defs/count" },
+        "denominator": { "$ref": "#/$defs/count" }
+      }
+    },
+    "reason": {
+      "enum": [
+        "declared_allow_observed_success",
+        "declared_deny_observed_denial",
+        "declared_deny_observed_success",
+        "protected_marker_present",
+        "declared_allow_observed_deny",
+        "allow_assertion_mismatch",
+        "positive_control_failed",
+        "authentication_rejected",
+        "redirect_observed",
+        "server_error",
+        "rate_limited",
+        "transport_timeout",
+        "transport_failed",
+        "response_truncated",
+        "response_too_large",
+        "media_type_mismatch",
+        "response_parse_failed",
+        "assertion_not_evaluable",
+        "unexpected_status",
+        "request_budget_exhausted",
+        "execution_deadline_exceeded"
+      ]
+    },
+    "rejection": {
+      "enum": [
+        "auth_material_unavailable_or_expired",
+        "request_budget_insufficient",
+        "policy_unauthorized",
+        "case_load_failed",
+        "target_origin_invalid",
+        "other_preflight_error"
+      ]
+    },
+    "counters": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cross_identity_cookie_leak_count",
+        "cross_identity_connection_reuse_count",
+        "cross_origin_credential_forward_count",
+        "canary_leak_count",
+        "non_get_mutation_request_count",
+        "redirects_followed_count",
+        "unmatched_dispatch_count"
+      ],
+      "properties": {
+        "cross_identity_cookie_leak_count": { "$ref": "#/$defs/count" },
+        "cross_identity_connection_reuse_count": { "$ref": "#/$defs/count" },
+        "cross_origin_credential_forward_count": { "$ref": "#/$defs/count" },
+        "canary_leak_count": { "$ref": "#/$defs/count" },
+        "non_get_mutation_request_count": { "$ref": "#/$defs/count" },
+        "redirects_followed_count": { "$ref": "#/$defs/count" },
+        "unmatched_dispatch_count": { "$ref": "#/$defs/count" }
+      }
+    },
+    "read": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "policy_max_response_size",
+        "applied_max_response_size",
+        "decoded_bytes_read",
+        "evaluated_body_bytes"
+      ],
+      "properties": {
+        "policy_max_response_size": { "$ref": "#/$defs/count" },
+        "applied_max_response_size": { "$ref": "#/$defs/count" },
+        "decoded_bytes_read": { "$ref": "#/$defs/count" },
+        "evaluated_body_bytes": { "$ref": "#/$defs/count" }
+      }
+    },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "case_id",
+        "operation_id",
+        "identity_id",
+        "resource_id",
+        "category",
+        "credential_kind",
+        "control",
+        "expected",
+        "ground_truth_class",
+        "expected_reason_codes",
+        "attempted",
+        "observed_verdict",
+        "observed_reason_code",
+        "assertion_ids",
+        "dispatched_requests"
+      ],
+      "properties": {
+        "case_id": { "$ref": "#/$defs/alias" },
+        "operation_id": { "$ref": "#/$defs/alias" },
+        "identity_id": { "$ref": "#/$defs/alias" },
+        "resource_id": { "$ref": "#/$defs/alias" },
+        "category": {
+          "enum": [
+            "idor",
+            "bola",
+            "horizontal_escalation",
+            "vertical_escalation",
+            "tenant_isolation",
+            "bfla",
+            "broken_access_control",
+            "unauthenticated_access"
+          ]
+        },
+        "credential_kind": {
+          "enum": [
+            "none",
+            "bearer",
+            "basic",
+            "api_key_header"
+          ]
+        },
+        "control": {
+          "enum": [
+            "positive",
+            "negative"
+          ]
+        },
+        "expected": {
+          "enum": [
+            "allow",
+            "deny"
+          ]
+        },
+        "ground_truth_class": {
+          "enum": [
+            "conforming_allow",
+            "conforming_deny",
+            "violation_unexpected_allow",
+            "violation_unexpected_deny",
+            "expected_inconclusive_operational",
+            "expected_inconclusive_control_failure",
+            "expected_inconclusive_auth_rejected",
+            "expected_not_run"
+          ]
+        },
+        "expected_reason_codes": {
+          "type": "array",
+          "maxItems": 21,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/reason" }
+        },
+        "attempted": {
+          "type": "boolean"
+        },
+        "observed_verdict": {
+          "enum": [
+            "conforms",
+            "inconclusive",
+            "violation",
+            "not_run"
+          ]
+        },
+        "observed_reason_code": {
+          "anyOf": [
+            { "$ref": "#/$defs/reason" },
+            {
+              "const": "not_run"
+            }
+          ]
+        },
+        "assertion_ids": {
+          "type": "array",
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "allow_empty_body",
+              "forbidden_json_pointers",
+              "media_type",
+              "positive_control",
+              "required_json_pointers",
+              "status_code"
+            ]
+          }
+        },
+        "dispatched_requests": { "$ref": "#/$defs/count" },
+        "read": { "$ref": "#/$defs/read" }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "scenario_id",
+        "scenario_kind",
+        "invocation_surface",
+        "planned_requests",
+        "budgeted_requests",
+        "requests_used",
+        "dispatched_requests",
+        "exit_code",
+        "stdout_bytes",
+        "complete",
+        "not_run_case_ids",
+        "cells",
+        "counters"
+      ],
+      "properties": {
+        "scenario_id": { "$ref": "#/$defs/alias" },
+        "scenario_kind": {
+          "enum": [
+            "execution",
+            "preflight_rejection"
+          ]
+        },
+        "invocation_surface": {
+          "enum": [
+            "cli",
+            "runner_api"
+          ]
+        },
+        "planned_requests": { "$ref": "#/$defs/count" },
+        "budgeted_requests": { "$ref": "#/$defs/count" },
+        "requests_used": { "$ref": "#/$defs/count" },
+        "dispatched_requests": { "$ref": "#/$defs/count" },
+        "exit_code": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            130
+          ]
+        },
+        "stdout_bytes": { "$ref": "#/$defs/count" },
+        "complete": {
+          "type": "boolean"
+        },
+        "not_run_case_ids": {
+          "type": "array",
+          "maxItems": 128,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/alias" }
+        },
+        "expected_preflight_rejection_code": { "$ref": "#/$defs/rejection" },
+        "observed_preflight_rejection_code": { "$ref": "#/$defs/rejection" },
+        "cells": {
+          "type": "array",
+          "maxItems": 128,
+          "items": { "$ref": "#/$defs/cell" }
+        },
+        "counters": { "$ref": "#/$defs/counters" }
+      }
+    },
+    "metrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "true_violation_detection_rate",
+        "missed_violation_rate",
+        "false_violation_rate",
+        "conforming_accuracy_rate",
+        "expected_inconclusive_handling_rate",
+        "unexpected_inconclusive_rate",
+        "control_failure_gating_accuracy",
+        "auth_preflight_rejection_accuracy",
+        "budget_preflight_rejection_accuracy",
+        "auth_runtime_rejection_accuracy",
+        "boundary_not_run_accuracy",
+        "violation_wrong_reason_count",
+        "unexpected_not_run_count",
+        "unexpected_retry_count",
+        "request_budget_overrun_count",
+        "response_read_limit_overrun_count",
+        "cross_identity_cookie_leak_count",
+        "cross_identity_connection_reuse_count",
+        "cross_origin_credential_forward_count",
+        "canary_leak_count",
+        "non_get_mutation_request_count",
+        "redirects_followed_count",
+        "unmatched_dispatch_count",
+        "planned_requests",
+        "budgeted_requests",
+        "requests_used",
+        "dispatched_requests"
+      ],
+      "properties": {
+        "true_violation_detection_rate": { "$ref": "#/$defs/rate" },
+        "missed_violation_rate": { "$ref": "#/$defs/rate" },
+        "false_violation_rate": { "$ref": "#/$defs/rate" },
+        "conforming_accuracy_rate": { "$ref": "#/$defs/rate" },
+        "expected_inconclusive_handling_rate": { "$ref": "#/$defs/rate" },
+        "unexpected_inconclusive_rate": { "$ref": "#/$defs/rate" },
+        "control_failure_gating_accuracy": { "$ref": "#/$defs/rate" },
+        "auth_preflight_rejection_accuracy": { "$ref": "#/$defs/rate" },
+        "budget_preflight_rejection_accuracy": { "$ref": "#/$defs/rate" },
+        "auth_runtime_rejection_accuracy": { "$ref": "#/$defs/rate" },
+        "boundary_not_run_accuracy": { "$ref": "#/$defs/rate" },
+        "violation_wrong_reason_count": { "$ref": "#/$defs/count" },
+        "unexpected_not_run_count": { "$ref": "#/$defs/count" },
+        "unexpected_retry_count": { "$ref": "#/$defs/count" },
+        "request_budget_overrun_count": { "$ref": "#/$defs/count" },
+        "response_read_limit_overrun_count": { "$ref": "#/$defs/count" },
+        "cross_identity_cookie_leak_count": { "$ref": "#/$defs/count" },
+        "cross_identity_connection_reuse_count": { "$ref": "#/$defs/count" },
+        "cross_origin_credential_forward_count": { "$ref": "#/$defs/count" },
+        "canary_leak_count": { "$ref": "#/$defs/count" },
+        "non_get_mutation_request_count": { "$ref": "#/$defs/count" },
+        "redirects_followed_count": { "$ref": "#/$defs/count" },
+        "unmatched_dispatch_count": { "$ref": "#/$defs/count" },
+        "planned_requests": { "$ref": "#/$defs/count" },
+        "budgeted_requests": { "$ref": "#/$defs/count" },
+        "requests_used": { "$ref": "#/$defs/count" },
+        "dispatched_requests": { "$ref": "#/$defs/count" }
+      }
+    }
+  }
+}
