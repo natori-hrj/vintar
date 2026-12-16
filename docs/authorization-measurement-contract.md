@@ -7,6 +7,9 @@ artifact requirements, change-control rules, and release-gate governance before
 the measurement application (#159), runner/validator (#160), stability suite
 (#161), and public results (#162) are implemented or evaluated.
 
+See the [maintainer runner and offline validation instructions](../tests/authzmeasure/README.md)
+for single-run characterization.
+
 It complements [the active authorization regression contract](authorization-regression.md)
 and does not replace `schemas/authorization-report-v1.schema.json`.
 

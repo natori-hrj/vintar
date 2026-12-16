@@ -100,6 +100,9 @@ func (g *Governor) run(ctx context.Context, work func(context.Context, int64) (s
 		return ErrBudgetExhausted
 	}
 	if delay := time.Until(g.nextStart); delay > 0 {
+		if stats, _ := ctx.Value(observationKey{}).(*AuthorizationObservation); stats != nil {
+			stats.Paced = true
+		}
 		timer := time.NewTimer(delay)
 		defer timer.Stop()
 		select {

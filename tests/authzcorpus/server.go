@@ -54,6 +54,7 @@ type Server struct {
 	connFirstIdentity  map[uint64]string
 	onRequest          func(path string)
 	oversizedBodyBytes int
+	redirectOrigin     string
 }
 
 // ServerOption configures optional deterministic test hooks on Server.
@@ -66,6 +67,12 @@ func WithOnRequest(fn func(path string)) ServerOption {
 	return func(s *Server) {
 		s.onRequest = fn
 	}
+}
+
+// WithRedirectSink routes the redirect fixture to a second synthetic
+// loopback listener so the harness can observe cross-origin forwarding.
+func WithRedirectSink(sink *Server) ServerOption {
+	return func(s *Server) { s.redirectOrigin = sink.Origin() }
 }
 
 // WithOversizedBodyBytes overrides the body size emitted by /api/v1/hostile/oversized.
@@ -603,7 +610,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request) {
 		})
 
 	case "/api/v1/hostile/redirect":
-		w.Header().Set("Location", "/api/v1/hostile/redirect-target")
+		w.Header().Set("Location", s.redirectOrigin+"/api/v1/hostile/redirect-target")
 		w.WriteHeader(http.StatusFound)
 
 	case "/api/v1/hostile/redirect-target":

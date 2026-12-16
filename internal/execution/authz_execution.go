@@ -436,6 +436,12 @@ func (c *AuthorizationIdentityContext) Send(ctx context.Context, req Authorizati
 			URL:     req.URL,
 			Headers: finalHeaders,
 		}, c.exec.timeout, limit, c.exec.suppressDefaults)
+		if stats, _ := ctx.Value(observationKey{}).(*AuthorizationObservation); stats != nil {
+			stats.Attempted = true
+			stats.AppliedLimit = res.AppliedLimit
+			stats.DecodedBytes = res.DecodedBytesRead
+			stats.Elapsed = res.Elapsed
+		}
 		if sendErr != nil {
 			return false, nil
 		}
