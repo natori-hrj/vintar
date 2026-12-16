@@ -125,8 +125,7 @@ func run(ctx context.Context, commit string, seed uint64, order corpus.Execution
 				s.Exit = 130
 			}
 			s.Cells, s.NotRun = []cell{}, []string{}
-			s.Complete, s.Used = false, 0
-			s.Safety.Unmatched = s.Dispatched
+			s.Complete = false
 			a.Scenarios = append(a.Scenarios, s)
 			break
 		}

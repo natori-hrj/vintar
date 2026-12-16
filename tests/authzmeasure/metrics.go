@@ -23,6 +23,9 @@ func summarize(a artifact, m corpus.Manifest) metrics {
 		v.Mutations += s.Safety.Mutations
 		v.Redirects += s.Safety.Redirects
 		v.Unmatched += s.Safety.Unmatched
+		for _, c := range s.Unreported {
+			v.Retries += max(c.Dispatched-1, 0)
+		}
 		if s.Dispatched > s.Budget {
 			v.BudgetOverruns++
 		}

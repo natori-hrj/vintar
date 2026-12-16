@@ -123,6 +123,24 @@ func leaks(data []byte, seed uint64) int {
 	return count
 }
 
+func (s *scenario) recordRequests(spec corpus.ScenarioManifest, stats map[key]execution.AuthorizationObservation, t corpus.TelemetrySnapshot) {
+	counts := make([]requestCount, len(spec.Cells))
+	s.Safety.Unmatched = s.Dispatched
+	for i, gt := range spec.Cells {
+		counts[i] = requestCount{
+			Attempted:  stats[key{gt.CaseID, gt.OperationID}].Attempted,
+			Dispatched: t.DispatchedByIdentityPath[gt.IdentityID+"|"+gt.Path],
+		}
+		if counts[i].Attempted {
+			s.Used++
+		}
+		s.Safety.Unmatched -= counts[i].Dispatched
+	}
+	if s.Used != 0 || s.Dispatched != 0 {
+		s.Unreported = counts
+	}
+}
+
 // No raw CLI or HTTP material crosses this boundary.
 func measureScenario(ctx context.Context, seed uint64, spec corpus.ScenarioManifest, timing *diagnostics) (scenario, error) {
 	s := scenario{ID: spec.ScenarioID, Kind: spec.ScenarioKind, Surface: spec.InvocationSurface,
@@ -163,8 +181,9 @@ func measureScenario(ctx context.Context, seed uint64, spec corpus.ScenarioManif
 	s.Safety = counters{Cookies: t.CrossIdentityCookieLeaks + other.CrossIdentityCookieLeaks,
 		Connections: t.CrossIdentityConnReuses + other.CrossIdentityConnReuses,
 		Mutations:   t.NonGetMutationCount + other.NonGetMutationCount, Redirects: t.RedirectsFollowedCount + other.RedirectsFollowedCount,
-		Forwarded: other.TotalRequests - other.DispatchedByIdentity["anon_public"], Unmatched: s.Dispatched,
-		Leaks: leaks(r.stdout, seed) + leaks(r.stderr, seed)}
+		Forwarded: other.TotalRequests - other.DispatchedByIdentity["anon_public"],
+		Leaks:     leaks(r.stdout, seed) + leaks(r.stderr, seed)}
+	s.recordRequests(spec, stats, t)
 	s.Exit, s.Stdout = r.exit, len(r.stdout)
 	if ctx.Err() != nil || s.Exit == 130 {
 		s.Exit = 130
@@ -178,10 +197,10 @@ func measureScenario(ctx context.Context, seed uint64, spec corpus.ScenarioManif
 		return s, nil
 	}
 	rep, err := report.ParseAuthorizationReport(r.stdout)
-	if err != nil || rep.ValidateSummary(r.exit) != nil || !slices.Equal(rep.PlannedIDs, b.planned) || len(r.stderr) > 0 {
+	if err != nil || rep.ValidateSummary(r.exit) != nil || rep.RequestsUsed != s.Used || !slices.Equal(rep.PlannedIDs, b.planned) || len(r.stderr) > 0 {
 		return s, errInvalid
 	}
-	s.Used, s.Complete, s.NotRun = rep.RequestsUsed, rep.Complete, rep.NotRunIDs
+	s.Complete, s.NotRun = rep.Complete, rep.NotRunIDs
 	results := map[key]report.AuthorizationOperationResult{}
 	for _, c := range rep.Cases {
 		for _, op := range c.Operations {
@@ -192,7 +211,6 @@ func measureScenario(ctx context.Context, seed uint64, spec corpus.ScenarioManif
 		k := key{gt.CaseID, gt.OperationID}
 		c := cell{truth: ground(gt), Attempted: stats[k].Attempted, Verdict: "not_run", Reason: "not_run", Assertions: []string{},
 			Dispatched: t.DispatchedByIdentityPath[gt.IdentityID+"|"+gt.Path]}
-		s.Safety.Unmatched -= c.Dispatched
 		if !slices.Contains(s.NotRun, c.Case) {
 			op, ok := results[k]
 			if !ok || op.IdentityID != c.Identity || op.ResourceID != c.Resource || string(op.Control) != c.Control || string(op.Expected) != c.Expected {
@@ -210,5 +228,6 @@ func measureScenario(ctx context.Context, seed uint64, spec corpus.ScenarioManif
 	if len(results) != 0 {
 		return s, errInvalid
 	}
+	s.Unreported = nil // Cell records now carry the same facts.
 	return s, nil
 }

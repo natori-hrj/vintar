@@ -193,7 +193,7 @@ func runWithAuthorizationExecution(
 	c authorization.Case,
 	exec *AuthorizationExecution,
 ) (authorization.RunResult, authorization.Reason, error) {
-	ops := orderedAuthzOperations(c)
+	ops := OrderedAuthorizationOperations(c)
 	results := make([]authorization.OperationResult, 0, len(ops))
 	failedControls := make(map[string]bool)
 	var stopReason authorization.Reason
@@ -247,7 +247,9 @@ func runWithAuthorizationExecution(
 	return authorization.NewRunResult(c.ID(), results, exec.RequestsUsed()), stopReason, nil
 }
 
-func orderedAuthzOperations(c authorization.Case) []authorization.Operation {
+// OrderedAuthorizationOperations returns a copy in dispatch order. Report
+// replay must use this order because a deadline stops the remaining suffix.
+func OrderedAuthorizationOperations(c authorization.Case) []authorization.Operation {
 	ops := c.Operations()
 	slices.SortStableFunc(ops, func(a, b authorization.Operation) int {
 		if v := cmp.Compare(a.IdentityID(), b.IdentityID()); v != 0 {

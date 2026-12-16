@@ -310,6 +310,20 @@
         "counters"
       ],
       "properties": {
+        "unreported_requests": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 128,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["attempted", "dispatched_requests"],
+            "properties": {
+              "attempted": { "type": "boolean" },
+              "dispatched_requests": { "$ref": "#/$defs/count" }
+            }
+          }
+        },
         "scenario_id": { "$ref": "#/$defs/alias" },
         "scenario_kind": {
           "enum": [

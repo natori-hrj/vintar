@@ -61,7 +61,15 @@ type artifact struct {
 	FactsDigest string     `json:"facts_sha256"`
 }
 
+// requestCount keeps observer and server facts in manifest order when an
+// interrupted or rejected scenario has no trustworthy operation verdicts.
+type requestCount struct {
+	Attempted  bool `json:"attempted"`
+	Dispatched int  `json:"dispatched_requests"`
+}
+
 type scenario struct {
+	Unreported        []requestCount           `json:"unreported_requests,omitempty"`
 	ID                string                   `json:"scenario_id"`
 	Kind              corpus.ScenarioKind      `json:"scenario_kind"`
 	Surface           corpus.InvocationSurface `json:"invocation_surface"`

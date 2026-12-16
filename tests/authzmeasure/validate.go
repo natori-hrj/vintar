@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"github.com/natori-hrj/vintar/internal/authorization"
+	"github.com/natori-hrj/vintar/internal/execution"
 	"github.com/natori-hrj/vintar/internal/report"
 	"github.com/natori-hrj/vintar/internal/strictjson"
 	corpus "github.com/natori-hrj/vintar/tests/authzcorpus"
@@ -86,7 +87,7 @@ func validate(raw []byte, commit string) error {
 			return errInvalid
 		}
 		if terminal && len(s.Cells) == 0 && s.Rejection == "" {
-			if s.Complete || len(s.NotRun) != 0 || s.Used != 0 || s.Safety.Unmatched != s.Dispatched {
+			if s.Complete || len(s.NotRun) != 0 || !s.validUnreported() {
 				return errInvalid
 			}
 			continue
@@ -95,12 +96,12 @@ func validate(raw []byte, commit string) error {
 			mismatch = true
 		}
 		if s.Kind == corpus.ScenarioPreflightRejection {
-			if s.Rejection == "" || s.Complete || len(s.Cells) != 0 || len(s.NotRun) != 0 || s.Used != 0 || s.Safety.Unmatched != s.Dispatched {
+			if s.Rejection == "" || s.Complete || len(s.Cells) != 0 || len(s.NotRun) != 0 || !s.validUnreported() {
 				return errInvalid
 			}
 			continue
 		}
-		if s.Rejection != "" || len(s.Cells) != len(spec.Cells) {
+		if s.Unreported != nil || s.Rejection != "" || len(s.Cells) != len(spec.Cells) {
 			return errInvalid
 		}
 		if err := validateExecution(s, spec, b); err != nil {
@@ -125,6 +126,24 @@ func validate(raw []byte, commit string) error {
 		return errQuality
 	}
 	return a.Metrics.baseline()
+}
+
+func (s scenario) validUnreported() bool {
+	if s.Used == 0 && s.Dispatched == 0 {
+		return s.Unreported == nil
+	}
+	if len(s.Unreported) != s.Planned {
+		return false
+	}
+	var used int64
+	dispatched := s.Safety.Unmatched
+	for _, c := range s.Unreported {
+		if c.Attempted {
+			used++
+		}
+		dispatched += c.Dispatched
+	}
+	return used == s.Used && dispatched == s.Dispatched
 }
 
 func validateExecution(s scenario, spec corpus.ScenarioManifest, b bundle) error {
@@ -159,7 +178,7 @@ func validateExecution(s scenario, spec corpus.ScenarioManifest, b bundle) error
 	for _, tc := range b.cases[:len(b.cases)-len(s.NotRun)] {
 		var results []authorization.OperationResult
 		used := 0
-		for _, op := range tc.Operations() {
+		for _, op := range execution.OrderedAuthorizationOperations(tc) {
 			c := records[key{tc.ID(), op.ID()}]
 			result, err := authorization.NewOperationResult(op, authorization.Reason(c.Reason))
 			if err != nil || string(result.Verdict()) != c.Verdict || !slices.Equal(result.AssertionIDs(), c.Assertions) {

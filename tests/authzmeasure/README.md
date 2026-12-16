@@ -30,7 +30,10 @@ the validator binary. Use the binary built from the same commit.
 
 Save stdout even on failure. A quality failure emits a validated artifact.
 An interrupted or failed run retains the measured prefix and any available
-terminal counters. Only a complete run can pass. Invalid or unsafe artifacts
+terminal counters. If a scenario used budget or reached a server without
+a usable report, `unreported_requests` preserves the attempt flag and
+dispatch count for each operation in manifest order. These records supply
+no verdicts. Only a complete run can pass. Invalid or unsafe artifacts
 are withheld. Timing, pacing waits and breakdowns go to stderr. The offline
 validator writes no report.
 
